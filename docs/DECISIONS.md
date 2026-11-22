@@ -25,14 +25,16 @@
 | DQ-11 | Word form fields | Keep legacy form fields; accept content controls |
 | DQ-12 | Manifest | Optional manifest approved with the field list in DP-06 |
 | DQ-13 | Test-tier region | Render Singapore; Cloudflare Access only if free-plan limits suit (to be checked in spike S0) |
+| DQ-07 | Repository host | **GitHub**, under the existing Vellicate account (22 Nov 2026). To confirm: that account is an organisation owned by Vellicate on at least the Team plan, with two owners (checklist in `docs/GITHUB_SETUP.md` of the repository) |
 | DQ-17 | Prompt corrections | Appendix E counts and the nested-archive wording to be corrected in the next prompt revision |
 | DQ-05 | Human-factors lead | Drawn from Dr. Suresh's Team (D54); name still to be supplied |
 
 ## 3. Still open (needed for step 3 or soon after)
 
+**Step 3 progress:** increment 1 delivered on 22 November 2026 (repository foundation; see the repository README). It needed none of the items below.
+
 | ID | Item | Owner | Status |
 |---|---|---|---|
-| DQ-07 | Repository host and CI service | Surendra Saxena | Recommendation provided 22 Nov 2026; decision pending |
 | DQ-06 | Name of the second Render administrator; the Render workspace's company email address | Surendra Saxena | Pending |
 | (new) | **Cloudflare:** does it stay in the test tier (access gate, R2 storage, free AI tier), and who owns that account? | Surendra Saxena | Pending |
 | DQ-02 | Test hardware list | Surendra Saxena, Dr. Suresh's Team | Pending; blocks only the platform spike |
