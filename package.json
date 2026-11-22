@@ -1,0 +1,31 @@
+{
+  "name": "care-pathway-platform",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "description": "Care Pathway India platform (greenfield build, synthetic data only until the real-data gates pass)",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "arch-check": "tsx tools/architecture-check/cli.ts",
+    "synthetic-scan": "tsx tools/synthetic-scan/cli.ts",
+    "build": "esbuild apps/api/src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=apps/api/dist/main.mjs",
+    "verify": "npm run typecheck && npm test && npm run arch-check && npm run synthetic-scan && npm run build && npm run smoke",
+    "smoke": "tsx tools/smoke/smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,89 @@
+/**
+ * Environment configuration with fail-closed rules (design pack DP-02, ENV-01, master prompt core rules 2 and 3).
+ *
+ * - Every environment except production is synthetic-data only.
+ * - Real data is refused everywhere unless the environment is production AND a real-data gate
+ *   reference is supplied. No such reference exists yet, so the application cannot start with real data.
+ * - Production never runs in synthetic mode: synthetic data belongs in staging or test.
+ * - A free-tier AI provider is allowed only with synthetic data.
+ */
+export const APP_ENVS = ['development', 'test', 'staging', 'production'] as const;
+export type AppEnv = (typeof APP_ENVS)[number];
+export type DataMode = 'synthetic' | 'real';
+export type AiProvider = 'none' | 'free_tier' | 'approved';
+
+export interface AppConfig {
+  readonly env: AppEnv;
+  readonly dataMode: DataMode;
+  readonly synthetic: boolean;
+  readonly port: number;
+  readonly aiProvider: AiProvider;
+  readonly databaseConfigured: boolean;
+  readonly realDataGateRef: string | null;
+  /** Shown on every screen and report while data is synthetic (ENV-01). */
+  readonly banner: string | null;
+}
+
+export class ConfigError extends Error {
+  readonly issues: readonly string[];
+  constructor(issues: readonly string[]) {
+    super(`Invalid configuration: ${issues.join('; ')}`);
+    this.name = 'ConfigError';
+    this.issues = issues;
+  }
+}
+
+export const SYNTHETIC_BANNER = 'TEST: synthetic data only. Do not enter real patient information.';
+const GATE_REF = /^[A-Za-z0-9][A-Za-z0-9_.:-]{5,63}$/;
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+export function loadConfig(env: Env): AppConfig {
+  const issues: string[] = [];
+
+  const appEnv = env['APP_ENV'];
+  if (!appEnv || !(APP_ENVS as readonly string[]).includes(appEnv)) {
+    issues.push(`APP_ENV must be one of ${APP_ENVS.join(', ')}.`);
+  }
+
+  const rawMode = env['DATA_MODE'] ?? 'synthetic';
+  if (rawMode !== 'synthetic' && rawMode !== 'real') issues.push('DATA_MODE must be "synthetic" or "real".');
+
+  const rawPort = env['PORT'] ?? '8080';
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) issues.push('PORT must be an integer from 1 to 65535.');
+
+  const rawAi = env['AI_PROVIDER'] ?? 'none';
+  if (rawAi !== 'none' && rawAi !== 'free_tier' && rawAi !== 'approved') issues.push('AI_PROVIDER must be "none", "free_tier" or "approved".');
+
+  const dbUrl = env['DATABASE_URL'];
+  if (dbUrl !== undefined && dbUrl !== '' && !/^postgres(ql)?:\/\//.test(dbUrl)) issues.push('DATABASE_URL must be a PostgreSQL connection string.');
+
+  const gate = env['REAL_DATA_GATE_REF']?.trim() || null;
+  if (gate !== null && !GATE_REF.test(gate)) issues.push('REAL_DATA_GATE_REF must look like an approval reference (6 to 64 identifier characters).');
+
+  if (issues.length === 0) {
+    const e = appEnv as AppEnv;
+    const mode = rawMode as DataMode;
+    if (mode === 'real') {
+      if (e !== 'production') issues.push('Real data is allowed only in production; every other environment is synthetic only.');
+      if (gate === null) issues.push('Real data requires REAL_DATA_GATE_REF, the reference of the passed real-data gate (master prompt section 1A).');
+    }
+    if (e === 'production' && mode === 'synthetic') issues.push('Production must not run in synthetic mode; use staging for synthetic data.');
+    if (rawAi === 'free_tier' && mode !== 'synthetic') issues.push('A free-tier AI provider is allowed only with synthetic data.');
+  }
+
+  if (issues.length > 0) throw new ConfigError(issues);
+
+  const mode = rawMode as DataMode;
+  return Object.freeze({
+    env: appEnv as AppEnv,
+    dataMode: mode,
+    synthetic: mode === 'synthetic',
+    port,
+    aiProvider: rawAi as AiProvider,
+    databaseConfigured: Boolean(dbUrl),
+    realDataGateRef: gate,
+    banner: mode === 'synthetic' ? SYNTHETIC_BANNER : null,
+  });
+}

@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Actions are pinned to commit SHAs. Dependabot (github-actions ecosystem) proposes updates.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, resolved 22 Nov 2026
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4, resolved 22 Nov 2026
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Architecture rules (no vendor SDKs in business code, reviewed dependencies only)
+        run: npm run arch-check
+      - name: Synthetic-data and secret scan
+        run: npm run synthetic-scan
+      - run: npm run build
+      - name: Smoke test of the built service (refusals and banner)
+        run: npm run smoke
+      - name: Dependency audit
+        run: npm audit --audit-level=high

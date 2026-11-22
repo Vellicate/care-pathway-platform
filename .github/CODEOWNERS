@@ -1,0 +1,15 @@
+# REPLACE "ORG" and the team names after the GitHub organisation and teams exist (docs/GITHUB_SETUP.md).
+# Until the owners exist GitHub cannot enforce these rules, so do not rely on them.
+#
+# Everything: core maintainers
+*                      @ORG/core-maintainers
+# Security-sensitive: authentication, policy, audit, configuration guard, adapter policy
+/packages/audit/       @ORG/security
+/packages/config/      @ORG/security
+/packages/ports/       @ORG/security
+# Release and separation-of-duties rules for clinical packages: clinical governance review as well
+/packages/package-lifecycle/   @ORG/security @ORG/clinical-governance
+# Repository protections and pipeline
+/.github/              @ORG/security
+/tools/                @ORG/security
+/infra/                @ORG/security

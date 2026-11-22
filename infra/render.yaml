@@ -1,0 +1,43 @@
+# Care Pathway: test-tier blueprint for Render (DRAFT).
+#
+# STATUS: written from the design pack (DP-02) and NOT yet applied or validated. Spike S0 must
+# validate this file against Render's current blueprint specification and confirm free-tier terms.
+#
+# SCOPE: test tier only. Synthetic data only. Never point this at real patient data. Production hosting
+# is a separate decision (D5, India residency, counsel's opinion).
+#
+# Notes from the design pack:
+#  - The free web service sleeps after 15 minutes idle and cannot send email on SMTP ports.
+#  - Only one free PostgreSQL database per workspace; it expires 30 days after creation, so it is
+#    rotated and reseeded before day 30 (rebuild-from-code rehearsal, DP-02 section 4).
+#  - Web service and database must be in the same region (private network). Singapore is proposed (DQ-13).
+services:
+  - type: web
+    name: care-pathway-test-api
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: node apps/api/dist/main.mjs
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: APP_ENV
+        value: test
+      - key: DATA_MODE
+        value: synthetic
+      - key: AI_PROVIDER
+        value: none
+      - key: DATABASE_URL
+        fromDatabase:
+          name: care-pathway-test-db
+          property: connectionString
+
+databases:
+  - name: care-pathway-test-db
+    plan: free
+    region: singapore
+    # Empty list: no external access, internal connections only (confirm behaviour in S0).
+    ipAllowList: []

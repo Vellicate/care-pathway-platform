@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "noEmit": true,
+    "paths": {
+      "@care-pathway/ports": ["./packages/ports/src/index.ts"],
+      "@care-pathway/audit": ["./packages/audit/src/index.ts"],
+      "@care-pathway/package-lifecycle": ["./packages/package-lifecycle/src/index.ts"],
+      "@care-pathway/config": ["./packages/config/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/src", "packages/*/test", "apps/*/src", "apps/*/test", "tools", "vitest.config.ts"]
+}

@@ -1,0 +1,41 @@
+# Design pack v1: approval and decision record
+
+**Date:** 22 November 2026. **Applies to:** `Care_Pathway_Design_Pack_v1_DRAFT` (DP-00 to DP-11), prepared under master prompt v4.5 (section 18, step 2).
+
+## 1. Approval
+
+| Item | Record |
+|---|---|
+| Design pack v1 | **Approved as written**, stated by the programme lead on 22 November 2026 |
+| DP-11 recommended defaults | **Accepted** (see section 2) |
+| Individual reviewer sign-offs | **Not attached.** The reviewers named in DP-00 (Dr. Suresh's Team including Dr. Sandeep, Dr. Somil, Surendra Saxena, Utkarsh Saxena) are not recorded as having signed individually; this record rests on the programme lead's statement |
+| What approval allows | Step 3 of section 18: the test-environment foundation and the walking skeleton with **synthetic data only** |
+| What approval does not allow | Real patient data, a pilot, AI with patient data, ordering, regulated diagnostic functions, use of free-tier services for real data, any compliance claim, and (under draft v4.6) production clinician-facing pathway screens before the design approval gate |
+| Status of draft v4.6 | Still a draft. Design pack v1 does not yet include the thirteen deliverables in v4.6 section 20.14 or the preselection rule (D56); those updates are still owed |
+
+## 2. Decisions recorded from this approval
+
+| ID | Decision | Detail |
+|---|---|---|
+| DQ-01 | Language and framework | TypeScript end to end (web client, server and native shells), accepted as the default |
+| DQ-06 | Accounts | **Render hosts the test tier only.** The Render account owner is **Surendra Saxena**. Accepted: the account is company-owned (a Vellicate company email, not a personal one) and has **a second named administrator** (name still to be supplied) |
+| DQ-08 | Intake limits | As proposed in DP-04 section 3.1 |
+| DQ-09 | PostgreSQL | Target 18; accept 17; 16 only for customer-managed Level 2 installs with conditions; security minor releases within 30 days |
+| DQ-10 | Authentication | Device-bound passkeys for approvers and administrators; no SMS for them |
+| DQ-11 | Word form fields | Keep legacy form fields; accept content controls |
+| DQ-12 | Manifest | Optional manifest approved with the field list in DP-06 |
+| DQ-13 | Test-tier region | Render Singapore; Cloudflare Access only if free-plan limits suit (to be checked in spike S0) |
+| DQ-17 | Prompt corrections | Appendix E counts and the nested-archive wording to be corrected in the next prompt revision |
+| DQ-05 | Human-factors lead | Drawn from Dr. Suresh's Team (D54); name still to be supplied |
+
+## 3. Still open (needed for step 3 or soon after)
+
+| ID | Item | Owner | Status |
+|---|---|---|---|
+| DQ-07 | Repository host and CI service | Surendra Saxena | Recommendation provided 22 Nov 2026; decision pending |
+| DQ-06 | Name of the second Render administrator; the Render workspace's company email address | Surendra Saxena | Pending |
+| (new) | **Cloudflare:** does it stay in the test tier (access gate, R2 storage, free AI tier), and who owns that account? | Surendra Saxena | Pending |
+| DQ-02 | Test hardware list | Surendra Saxena, Dr. Suresh's Team | Pending; blocks only the platform spike |
+| DQ-14, DQ-15, DQ-16 | Accessibility audit supplier, penetration-test supplier, developer and signing accounts | Product owner, Vellicate | Not yet needed |
+| D55 | Minimum OS and browser versions | Architecture lead | Open |
+| K-01 to K-16 | Gating items in Appendix G of draft v4.6 | Per register | Open |
