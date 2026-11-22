@@ -18,7 +18,7 @@
 | ID | Decision | Detail |
 |---|---|---|
 | DQ-01 | Language and framework | TypeScript end to end (web client, server and native shells), accepted as the default |
-| DQ-06 | Accounts | **Render hosts the test tier only.** The Render account owner is **Surendra Saxena**. Accepted: the account is company-owned (a Vellicate company email, not a personal one) and has **a second named administrator** (name still to be supplied) |
+| DQ-06 | Accounts | **Render hosts the test tier only.** Account owner: **Surendra Saxena**; company-owned; a second named administrator (name pending). **Recommended 22 Nov 2026, awaiting confirmation:** use the existing login but a **new, separate Render workspace** and a **new, separate Cloudflare free account** for Care Pathway, not the workspace and account used by ReqDrive and Baseline (free limits are per workspace and per account; a one-seat Hobby workspace cannot take a second administrator until upgraded to Pro). Billing entity to be confirmed as Vellicate. Details: `docs/ACCOUNTS.md` in the repository |
 | DQ-08 | Intake limits | As proposed in DP-04 section 3.1 |
 | DQ-09 | PostgreSQL | Target 18; accept 17; 16 only for customer-managed Level 2 installs with conditions; security minor releases within 30 days |
 | DQ-10 | Authentication | Device-bound passkeys for approvers and administrators; no SMS for them |
@@ -36,7 +36,8 @@
 | ID | Item | Owner | Status |
 |---|---|---|---|
 | DQ-06 | Name of the second Render administrator; the Render workspace's company email address | Surendra Saxena | Pending |
-| (new) | **Cloudflare:** does it stay in the test tier (access gate, R2 storage, free AI tier), and who owns that account? | Surendra Saxena | Pending |
+| (new) | **Cloudflare:** stays in the test tier (answered 22 Nov: an existing account is available). Open: confirm a separate free account for Care Pathway, and choose the domain or subdomain for the access gate | Surendra Saxena | Pending confirmation |
+| (new) | **Billing entity:** confirm the existing login and organisational email belong to Vellicate | Surendra Saxena | Pending |
 | DQ-02 | Test hardware list | Surendra Saxena, Dr. Suresh's Team | Pending; blocks only the platform spike |
 | DQ-14, DQ-15, DQ-16 | Accessibility audit supplier, penetration-test supplier, developer and signing accounts | Product owner, Vellicate | Not yet needed |
 | D55 | Minimum OS and browser versions | Architecture lead | Open |
