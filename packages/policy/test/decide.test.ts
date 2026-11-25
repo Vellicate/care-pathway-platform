@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { ACTIONS, ROLES, decide, type Action, type Context, type PolicyConfig, type Resource, type Subject } from '../src/index.js';
+
+const NOW = '2026-11-23T10:00:00.000Z';
+const ctx: Context = { now: NOW, dataMode: 'synthetic' };
+const base: Subject = { userId: 'u-author', tenantId: 't1', roles: ['author'], authAssurance: 'strong', stepUpAt: '2026-11-23T09:58:00.000Z', deviceTrusted: true, synthetic: true };
+const as = (over: Partial<Subject>): Subject => ({ ...base, ...over });
+const pkg: Resource = { type: 'package_version', tenantId: 't1', id: 'pv1', uploaderId: 'u-author', clinicalOwnerId: 'u-owner' };
+const outcome = (s: Subject, a: Action, r: Resource = pkg, c: Context = ctx, cfg?: PolicyConfig) => decide(s, a, r, c, cfg).effect;
+
+describe('isolation', () => {
+  it('denies cross-tenant access for every action', () => {
+    for (const a of ACTIONS) expect(outcome(as({ roles: [...ROLES] }), a, { ...pkg, tenantId: 't2' })).toBe('deny');
+  });
+  it('keeps real and synthetic worlds apart', () => {
+    expect(outcome(as({}), 'package.upload', pkg, { ...ctx, dataMode: 'real' })).toBe('deny');
+    expect(outcome(as({ synthetic: false }), 'package.upload', pkg, ctx)).toBe('deny');
+  });
+  it('denies a subject without roles or without authentication', () => {
+    expect(outcome(as({ roles: [] }), 'package.upload')).toBe('deny');
+    expect(outcome(as({ authAssurance: 'none' }), 'package.upload')).toBe('deny');
+  });
+});
+
+describe('deny by default: every role and every action', () => {
+  it('only allows what a rule explicitly allows (9 roles by 10 actions, no scope matrix)', () => {
+    const allowed: string[] = [];
+    for (const role of ROLES) {
+      for (const action of ACTIONS) {
+        const s = as({ userId: `u-${role}`, roles: [role] });
+        const r: Resource = { ...pkg, uploaderId: 'someone-else', clinicalOwnerId: `u-${role}`, targetUserId: 'u-target', careRelationship: true };
+        if (outcome(s, action, r) === 'allow') allowed.push(`${role}:${action}`);
+      }
+    }
+    expect(allowed.sort()).toEqual([
+      'administrator:admin.configure', 'administrator:admin.role.grant', 'administrator:audit.read',
+      'author:package.upload',
+      'clinical_owner:package.approve', 'clinical_owner:package.release', 'clinical_owner:package.review', 'clinical_owner:package.upload', 'clinical_owner:package.withdraw',
+      'independent_safety_reviewer:package.approve', 'independent_safety_reviewer:package.review', 'independent_safety_reviewer:package.withdraw',
+      'second_reviewer:package.review',
+      'specialty_reviewer:package.approve', 'specialty_reviewer:package.review',
+    ].sort());
+  });
+  it('denies clinical record access for every role until the scope matrix is approved', () => {
+    for (const role of ROLES) {
+      for (const a of ['record.read', 'record.write'] as const) {
+        const d = decide(as({ roles: [role] }), a, { ...pkg, careRelationship: true }, ctx);
+        expect(d.effect).toBe('deny');
+        expect(d.reasons.join(' ')).toMatch(/scope-of-practice matrix is not approved/);
+      }
+    }
+  });
+});
+
+describe('privileged actions need strong, fresh, trusted authentication', () => {
+  const owner = as({ userId: 'u-owner', roles: ['clinical_owner'] });
+  it('allows with all three', () => expect(outcome(owner, 'package.release')).toBe('allow'));
+  it('denies with basic assurance', () => expect(outcome({ ...owner, authAssurance: 'basic' }, 'package.release')).toBe('deny'));
+  it('denies a stale step-up and a missing one', () => {
+    expect(outcome({ ...owner, stepUpAt: '2026-11-23T09:50:00.000Z' }, 'package.release')).toBe('deny');
+    expect(outcome({ ...owner, stepUpAt: undefined }, 'package.release')).toBe('deny');
+  });
+  it('denies a future-dated step-up (clock manipulation)', () => expect(outcome({ ...owner, stepUpAt: '2026-11-23T11:00:00.000Z' }, 'package.release')).toBe('deny'));
+  it('denies an untrusted device', () => expect(outcome({ ...owner, deviceTrusted: false }, 'package.release')).toBe('deny'));
+  it('does not require step-up for ordinary upload', () => expect(outcome(as({ stepUpAt: undefined }), 'package.upload')).toBe('allow'));
+});
+
+describe('separation of duties in policy', () => {
+  it('the uploader cannot approve their own version, even as a reviewer', () => {
+    expect(outcome(as({ userId: 'u-author', roles: ['second_reviewer'] }), 'package.approve', pkg)).toBe('deny');
+  });
+  it('only the named clinical owner may approve or release as owner', () => {
+    expect(outcome(as({ userId: 'u-other', roles: ['clinical_owner'] }), 'package.approve', pkg)).toBe('deny');
+    expect(outcome(as({ userId: 'u-other', roles: ['clinical_owner'] }), 'package.release', pkg)).toBe('deny');
+    expect(outcome(as({ userId: 'u-owner', roles: ['clinical_owner'] }), 'package.approve', pkg)).toBe('allow');
+  });
+  it('a second reviewer other than the owner may approve; the owner cannot be their own second reviewer', () => {
+    expect(outcome(as({ userId: 'u-rev', roles: ['second_reviewer'] }), 'package.approve', pkg)).toBe('allow');
+    expect(outcome(as({ userId: 'u-owner', roles: ['second_reviewer'] }), 'package.approve', pkg)).toBe('deny');
+  });
+  it('nobody may grant a role to themselves, and a grant must name a target', () => {
+    const admin = as({ userId: 'u-admin', roles: ['administrator'] });
+    expect(outcome(admin, 'admin.role.grant', { ...pkg, targetUserId: 'u-admin' })).toBe('deny');
+    expect(outcome(admin, 'admin.role.grant', pkg)).toBe('deny');
+    expect(outcome(admin, 'admin.role.grant', { ...pkg, targetUserId: 'u-new' })).toBe('allow');
+  });
+});
+
+describe('clinical record access once a scope matrix is supplied', () => {
+  const cfg: PolicyConfig = { stepUpWindowMinutes: 5, clinicalScope: { 'record.read': ['clinician', 'nurse'], 'record.write': ['clinician'] } };
+  const doctor = as({ userId: 'u-doc', roles: ['clinician'] });
+  const patient: Resource = { type: 'patient', tenantId: 't1', id: 'p1' };
+  it('allows with a care relationship and obliges an audit event', () => {
+    const d = decide(doctor, 'record.read', { ...patient, careRelationship: true }, ctx, cfg);
+    expect(d.effect).toBe('allow');
+    expect(d.obligations).toContainEqual({ kind: 'audit', event: 'policy.allowed.record.read' });
+  });
+  it('denies without a care relationship', () => expect(outcome(doctor, 'record.read', patient, ctx, cfg)).toBe('deny'));
+  it('denies a role outside the matrix', () => expect(outcome(as({ roles: ['nurse'] }), 'record.write', { ...patient, careRelationship: true }, ctx, cfg)).toBe('deny'));
+  it('allows break-glass read with mandatory review, never for writes, and not after expiry', () => {
+    const bg = { reasonRef: 'bg-001', expiresAt: '2026-11-23T10:10:00.000Z' };
+    const d = decide(doctor, 'record.read', patient, { ...ctx, breakGlass: bg }, cfg);
+    expect(d.effect).toBe('allow');
+    expect(d.obligations).toContainEqual({ kind: 'break_glass_review', dueWithinHours: 24 });
+    expect(decide(doctor, 'record.write', patient, { ...ctx, breakGlass: bg }, cfg).effect).toBe('deny');
+    expect(decide(doctor, 'record.read', patient, { ...ctx, breakGlass: { ...bg, expiresAt: '2026-11-23T09:00:00.000Z' } }, cfg).effect).toBe('deny');
+  });
+});
+
+describe('explanations', () => {
+  it('every denial explains why and asks for an audit event', () => {
+    const d = decide(as({ roles: ['author'] }), 'admin.configure', pkg, ctx);
+    expect(d.effect).toBe('deny');
+    expect(d.reasons.length).toBeGreaterThan(0);
+    expect(d.obligations).toContainEqual({ kind: 'audit', event: 'policy.denied' });
+  });
+});

@@ -10,6 +10,9 @@ export default defineConfig({
       '@care-pathway/audit': p('./packages/audit/src/index.ts'),
       '@care-pathway/package-lifecycle': p('./packages/package-lifecycle/src/index.ts'),
       '@care-pathway/config': p('./packages/config/src/index.ts'),
+      '@care-pathway/policy': p('./packages/policy/src/index.ts'),
+      '@care-pathway/sessions': p('./packages/sessions/src/index.ts'),
+      '@care-pathway/adapters-postgres': p('./packages/adapters-postgres/src/index.ts'),
     },
   },
   test: {

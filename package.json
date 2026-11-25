@@ -19,7 +19,9 @@
     "synthetic-scan": "tsx tools/synthetic-scan/cli.ts",
     "build": "esbuild apps/api/src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=apps/api/dist/main.mjs",
     "verify": "npm run typecheck && npm test && npm run arch-check && npm run synthetic-scan && npm run build && npm run smoke",
-    "smoke": "tsx tools/smoke/smoke.ts"
+    "smoke": "tsx tools/smoke/smoke.ts",
+    "test:unit": "vitest run --exclude \"**/*.db.test.ts\"",
+    "test:db": "vitest run db.test"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
