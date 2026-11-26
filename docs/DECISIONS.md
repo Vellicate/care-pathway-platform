@@ -19,6 +19,7 @@
 |---|---|---|
 | DQ-01 | Language and framework | TypeScript end to end (web client, server and native shells), accepted as the default |
 | DQ-06 | Accounts | **Render hosts the test tier only.** Account owner: **Surendra Saxena**; company-owned; a second named administrator (name pending). **Recommended 22 Nov 2026, awaiting confirmation:** use the existing login but a **new, separate Render workspace** and a **new, separate Cloudflare free account** for Care Pathway, not the workspace and account used by ReqDrive and Baseline (free limits are per workspace and per account; a one-seat Hobby workspace cannot take a second administrator until upgraded to Pro). Billing entity to be confirmed as Vellicate. Details: `docs/ACCOUNTS.md` in the repository |
+| DQ-06 (update 25 Nov) | Test-tier hosting provider | **Voroa** (Mumbai) for hosting and PostgreSQL, replacing Render for the test tier. Use a **new, separate Voroa workspace** for Care Pathway; the second administrator needs the Growth plan (the free plan allows one member). Cloudflare becomes optional. Voroa's claims are from its own pages and are being checked (list S0-V in `docs/HOSTING_VOROA.md`). Production hosting (D5) is not decided by this |
 | DQ-08 | Intake limits | As proposed in DP-04 section 3.1 |
 | DQ-09 | PostgreSQL | Target 18; accept 17; 16 only for customer-managed Level 2 installs with conditions; security minor releases within 30 days |
 | DQ-10 | Authentication | Device-bound passkeys for approvers and administrators; no SMS for them |

@@ -1,0 +1,87 @@
+# Test-tier hosting on Voroa: setup and CI
+
+**Status:** written 25 Nov 2026 from Voroa's own public documentation (voroa's marketing and docs pages). That is a self-reported source, not an independent one. Everything here is for the **test tier with synthetic data only**. It replaces the Render plan in `infra/render.yaml` (kept for reference). Production hosting with real patient data is a separate decision (D5) and is **not** settled by this guide.
+
+## 1. What Voroa offers that matters here (as Voroa states it)
+
+| Item | Voroa's statement |
+|---|---|
+| Where | Mumbai and Bangalore; billed in INR with GST invoices |
+| Deploy | From GitHub, build from the repository (Node 22 is supported), or from a Dockerfile; auto-deploy per service can be switched off |
+| Free plan | Up to 15 services; 750 free instance hours a month shared by services and databases; 500 build minutes; **1 team member**; free services are said not to cold-start |
+| Growth plan | ₹499 a month plus GST: 5 team members, 1,500 free hours |
+| Team roles | Admin, Developer, Contributor, Viewer, Billing; two-step sign-in (authenticator app or passkey) and an option to require it for the workspace; audit logs |
+| PostgreSQL | Versions 18, 17 and 16. Free database: 1 GB, 256 MB RAM, 0.1 CPU, 20 connections, **no backups**, paused after 7 days without queries. Paid sizes start at ₹299 a month plus GST with nightly backups kept 7 days |
+| Extensions | pgcrypto, pg_trgm and others are enabled from the dashboard; **pgvector is described as available on paid sizes** |
+| Deploy hook | A private URL: one POST request starts a deploy (used by CI below) |
+
+**Not yet confirmed (check these first, "S0-V")**
+1. Whether `CREATE EXTENSION` works from SQL or only from the dashboard. Our first migration runs `CREATE EXTENSION IF NOT EXISTS`; if you enable `pgcrypto` and `pg_trgm` in the dashboard first it does nothing.
+2. Whether we can create the unprivileged role `care_app` and grant it to the login user. If not, the fallback in `docs/DATABASE.md` applies (connect as the owner; row-level security is forced for the owner too).
+3. Whether the free database supports pgvector (probably not).
+4. What the free "750 hours" does when used up, and whether "no cold starts" holds in practice.
+5. What a deploy hook deploys (the latest commit of the configured branch, we assume) and how failures are reported.
+6. Whether inbound IP rules exist on the free plan.
+7. How to read runtime logs: in-dashboard logs are listed as "coming soon"; build logs and the CLI exist.
+8. Several compliance pages are listed as "coming soon" (certifications, shared responsibility model, penetration-test policy, high availability). That is acceptable for synthetic test data. **It matters a great deal before any real patient data.**
+
+## 2. Steps
+
+### A. Workspace and sign-in
+1. Sign in at the Voroa dashboard with your Vellicate company email.
+2. **Create a new workspace** for Care Pathway (name it "Vellicate Care Pathway test") instead of using any workspace that hosts other projects. Free hours, the free database and member limits are per workspace or per account, and another project could use them up or be disturbed by test traffic.
+3. Account settings, then two-step verification: turn it on (passkey preferred). Save the recovery codes in your company password manager.
+4. Workspace settings: require two-factor sign-in for all members.
+5. Second administrator: the free plan allows one member, so upgrade the workspace to **Growth** before inviting them. Invite the second person with the **Admin** role and give nobody the Billing role by default.
+
+### B. PostgreSQL
+1. New service, then Postgres. Name `care-pathway-test-db`, **PostgreSQL 18**, region Mumbai.
+2. Start on the free size to prove the connection. **Upgrade to DB Starter before you rely on backups or pgvector** (the later increments need pgvector).
+3. In the database's extension settings, enable **pgcrypto** and **pg_trgm** (and pgvector once on a paid size).
+4. Copy the connection string from the Connect tab. It is shown once: store it only in Voroa's environment variables, never in the repository or in chat. Use the internal (private network) address from the service, not the public one.
+5. Do not give the application the main administrator login long term. Create a separate database user for the application later (the "Database users" page), after S0-V item 2.
+
+### C. Web service
+1. Dashboard, then **Connect GitHub**. When GitHub asks which repositories Voroa may read, choose **only `care-pathway-platform`**. This repository is private and Voroa builds your code, so keep its access narrow, and review it in GitHub, Settings, Applications.
+2. New service, then Web service. Repository `care-pathway-platform`, branch `main`, root directory `/`. Runtime: Node.
+3. Build command: `npm ci && npm run build`. Start command: `npm start` (this runs `node apps/api/dist/main.mjs`). The repository declares Node 22 in `.nvmrc`.
+4. Region Mumbai. Size: Free (Nano) for now.
+5. Environment variables (Environment tab). Mark every value as secret if the dashboard offers it:
+
+| Name | Value |
+|---|---|
+| `APP_ENV` | `test` |
+| `DATA_MODE` | `synthetic` |
+| `AI_PROVIDER` | `none` |
+| `DATABASE_URL` | the internal connection string from step B4 |
+
+   Do **not** set `PORT`; Voroa provides it and the service reads it. Do **not** set `REAL_DATA_GATE_REF`.
+6. Health check path: `/healthz`.
+7. **Turn auto-deploy OFF** for this service. Deploys come from CI (section D), so untested code cannot ship by a direct push.
+8. Review any database Voroa offers to create or link automatically when it reads the repository ("Databases from your repo"): link the one from step B; do not create a duplicate.
+9. Select Deploy once by hand.
+
+### D. CI and deploys
+Tests keep running in GitHub Actions (`ci`, unchanged). A second workflow, `deploy-test`, runs only after `ci` has passed on `main`, calls the Voroa deploy hook, then checks the service. It checks out and runs none of the repository's code.
+1. In Voroa: service, Settings, **Deploy hooks**, create one, copy its URL. Treat it like a password (anyone with it can trigger a deploy).
+2. In GitHub, repository, Settings, Secrets and variables, Actions:
+   - **Secret** `VOROA_DEPLOY_HOOK` = the hook URL.
+   - **Variable** `VOROA_TEST_URL` = the service address, for example `https://<name>.onvoroa.com` (no trailing slash).
+3. Merge to `main` through a pull request, as now. When `ci` is green, `deploy-test` runs; its check passes when `/readyz` reports `synthetic` and the test banner.
+4. If a deploy goes wrong, use Voroa's **Rollbacks** on the service to put back the previous version.
+
+Limits to know: until the repository is moved to an organisation on the Team plan, GitHub cannot force the `ci` check to pass before merging, so wait for green yourself. The post-deploy check proves the service is healthy and synthetic-only; it cannot yet prove that the new build is the one answering.
+
+### E. Verify
+```
+curl -i https://<name>.onvoroa.com/healthz     # 200 {"status":"ok"}
+curl -i https://<name>.onvoroa.com/readyz      # 200, dataMode "synthetic", banner "TEST: synthetic data only..."
+```
+Check the headers `X-Data-Mode: synthetic` and `X-Banner`. Then prove the safety guard in the real environment: temporarily set `DATA_MODE` to `real`, redeploy, and confirm the deploy **fails to start** with the log message "refusing to start" (a failed start is the correct result). Set it back to `synthetic` and redeploy.
+
+### F. Database migrations
+The service does not use the database yet (the next increment wires it). Voroa's "one-off jobs" feature is not available yet, so we will choose how to run migrations when we wire it: run them at service start, from the CLI over the platform's shell, or from CI. Do not run them by hand from a laptop against the database until that is decided.
+
+## 3. Before real patient data (not now)
+
+Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.

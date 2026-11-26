@@ -47,4 +47,4 @@ Requires Node 22. The single build output is `apps/api/dist/main.mjs`.
 - `apps/api` the service shell
 - `tools/*` architecture check, synthetic scan, smoke test
 - `infra/` environment definitions
-- `docs/` decisions, policies and setup guides
+- `docs/` decisions, policies and setup guides (`HOSTING_VOROA.md` for the test environment and deploys)

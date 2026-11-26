@@ -1,0 +1,59 @@
+name: deploy-test
+
+# Deploys the TEST tier on Voroa, only after the `ci` workflow has passed on `main`.
+# It checks out no code and runs none of the repository's code: it only calls the service's deploy
+# hook and then checks the running test service. Synthetic data only.
+#
+# One-time setup (see docs/HOSTING_VOROA.md):
+#   - repository secret   VOROA_DEPLOY_HOOK  the service's private deploy-hook URL (never commit it)
+#   - repository variable VOROA_TEST_URL     the service's https address, no trailing slash
+# With either missing the steps skip safely and the workflow still passes.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-test
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VOROA_DEPLOY_HOOK: ${{ secrets.VOROA_DEPLOY_HOOK }}
+      VOROA_TEST_URL: ${{ vars.VOROA_TEST_URL }}
+    steps:
+      - name: Request a deploy from Voroa
+        run: |
+          if [ -z "$VOROA_DEPLOY_HOOK" ]; then
+            echo "VOROA_DEPLOY_HOOK is not set; nothing to deploy."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 -X POST "$VOROA_DEPLOY_HOOK" > /dev/null
+          echo "Deploy requested."
+      - name: Check that the test service is up and synthetic-only
+        run: |
+          if [ -z "$VOROA_DEPLOY_HOOK" ] || [ -z "$VOROA_TEST_URL" ]; then
+            echo "Hook or test address not set; skipping the check."
+            exit 0
+          fi
+          # Note: this proves the service is healthy and in synthetic mode. It cannot yet prove that the NEW
+          # build is the one answering (the service does not report its commit); that comes later.
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /tmp/ready.json -w '%{http_code}' --max-time 15 "$VOROA_TEST_URL/readyz" || true)
+            if [ "$code" = "200" ] && grep -q '"dataMode":"synthetic"' /tmp/ready.json && grep -q 'TEST: synthetic data only' /tmp/ready.json; then
+              echo "Test service is up and reports synthetic data only."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "The test service did not become healthy in time."
+          exit 1
