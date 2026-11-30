@@ -43,3 +43,7 @@
 | DQ-14, DQ-15, DQ-16 | Accessibility audit supplier, penetration-test supplier, developer and signing accounts | Product owner, Vellicate | Not yet needed |
 | D55 | Minimum OS and browser versions | Architecture lead | Open |
 | K-01 to K-16 | Gating items in Appendix G of draft v4.6 | Per register | Open |
+
+## Update 28 Nov 2026: Voroa capability check (S0-V)
+
+PostgreSQL 18.6; pgcrypto, pg_trgm and pgvector 0.8.7 install on the free database; role creation and row-level security work for an ordinary role. The only supplied login is a **superuser that bypasses row-level security**, so the application uses a separate limited login and the service refuses to start otherwise. The database is **reachable from the internet** (password and TLS only): acceptable for synthetic data only. Max 20 connections. Details in `docs/HOSTING_VOROA.md` section 1A.

@@ -104,4 +104,12 @@ GRANT SELECT, INSERT, UPDATE ON cp.app_user TO care_app;
 GRANT EXECUTE ON FUNCTION cp.current_tenant() TO care_app;
 `;
 
-export const MIGRATIONS: readonly Migration[] = [{ version: '0001', name: 'foundation', sql: foundation }];
+const ledgerRead = `
+-- The application login may read which migrations are applied (used by the readiness check), nothing more.
+GRANT SELECT ON cp.schema_migrations TO care_app;
+`;
+
+export const MIGRATIONS: readonly Migration[] = [
+  { version: '0001', name: 'foundation', sql: foundation },
+  { version: '0002', name: 'ledger_read', sql: ledgerRead },
+];

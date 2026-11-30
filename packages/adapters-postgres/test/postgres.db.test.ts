@@ -22,18 +22,18 @@ describe('migrations', () => {
   it('apply once and are idempotent', async () => {
     expect(await migrate(db.pool)).toEqual([]);
     const r = await db.pool.query('SELECT version FROM cp.schema_migrations ORDER BY version');
-    expect(r.rows.map((x) => x.version)).toEqual(['0001']);
+    expect(r.rows.map((x) => x.version)).toEqual(['0001', '0002']);
   });
   it('refuse to continue if an applied migration was edited', async () => {
     const edited = MIGRATIONS.map((m) => ({ ...m, sql: m.sql + '\n-- edited' }));
     await expect(migrate(db.pool, edited)).rejects.toBeInstanceOf(MigrationChecksumError);
   });
   it('roll a failing migration back completely', async () => {
-    const bad = [...MIGRATIONS, { version: '0002', name: 'bad', sql: 'CREATE TABLE cp.half_done (id int); SELECT 1/0;' }];
+    const bad = [...MIGRATIONS, { version: '0003', name: 'bad', sql: 'CREATE TABLE cp.half_done (id int); SELECT 1/0;' }];
     await expect(migrate(db.pool, bad)).rejects.toThrow(/division by zero/);
     const t = await db.pool.query("SELECT to_regclass('cp.half_done') AS t");
     expect(t.rows[0].t).toBeNull();
-    const v = await db.pool.query("SELECT 1 FROM cp.schema_migrations WHERE version = '0002'");
+    const v = await db.pool.query("SELECT 1 FROM cp.schema_migrations WHERE version = '0003'");
     expect(v.rowCount).toBe(0);
   });
   it('force row-level security on every tenant table', async () => {
@@ -161,5 +161,100 @@ describe('durable audit log', () => {
     const v = await store.verify(ctx(tenantB));
     expect(v.ok).toBe(false);
     expect(v.brokenAt).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+import { checkDatabase, createPool, provisionAppLogin } from '../src/index.js';
+import { randomBytes } from 'node:crypto';
+import { Pool } from 'pg';
+import { requireDb } from './support.js';
+
+const LOGIN = 'care_app_login_test';
+const strongPassword = () => randomBytes(24).toString('hex'); // 48 hex characters
+const urlFor = (dbName: string, password: string) => {
+  const u = new URL(requireDb());
+  u.username = LOGIN; u.password = password; u.pathname = `/${dbName}`;
+  return u.toString();
+};
+
+describe('application login and database safety check', () => {
+  let pw: string;
+  const pools: Pool[] = [];
+  const track = (p: Pool) => { pools.push(p); return p; };
+  afterAll(async () => {
+    await Promise.all(pools.map((p) => p.end().catch(() => undefined)));
+    const a = new Pool({ connectionString: requireDb(), max: 1 });
+    await a.query(`DROP ROLE IF EXISTS ${LOGIN}`).catch(() => undefined);
+    await a.end();
+  });
+
+  it('creates a login that is not a superuser, cannot create roles or databases, and cannot bypass row-level security', async () => {
+    pw = strongPassword();
+    await provisionAppLogin(db.pool, { login: LOGIN, password: pw });
+    const r = await db.pool.query('SELECT rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolconnlimit FROM pg_roles WHERE rolname = $1', [LOGIN]);
+    expect(r.rows[0]).toEqual({ rolcanlogin: true, rolsuper: false, rolcreaterole: false, rolcreatedb: false, rolbypassrls: false, rolreplication: false, rolconnlimit: 8 });
+    const m = await db.pool.query("SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member WHERE g.rolname = 'care_app' AND u.rolname = $1", [LOGIN]);
+    expect(m.rowCount).toBe(1);
+  });
+
+  it('refuses weak passwords and unsafe role names', async () => {
+    await expect(provisionAppLogin(db.pool, { login: LOGIN, password: 'short' })).rejects.toThrow(/at least 24/);
+    await expect(provisionAppLogin(db.pool, { login: 'x; drop', password: strongPassword() })).rejects.toThrow(/identifiers/);
+  });
+
+  it('health is OK for the application login on a migrated database', async () => {
+    const app = track(createPool(urlFor(db.name, pw), 2));
+    expect(await checkDatabase(app)).toEqual({ status: 'ok', reason: null });
+  });
+
+  it('health is DEGRADED for a superuser login: tenant isolation would not apply', async () => {
+    expect(await checkDatabase(db.pool)).toEqual({ status: 'degraded', reason: 'database_user_too_privileged' });
+  });
+
+  it('the login cannot change the schema, delete, or see another tenant, but works through withTenant', async () => {
+    const app = track(createPool(urlFor(db.name, pw), 2));
+    expect(await msg(app.query('CREATE TABLE cp.sneaky (id int)'))).toMatch(/permission denied/);
+    expect(await msg(app.query('DROP TABLE cp.tenant'))).toMatch(/must be owner|permission denied/);
+    expect(await msg(app.query('DELETE FROM cp.app_user'))).toMatch(/permission denied/);
+    expect((await app.query('SELECT 1 FROM cp.app_user')).rowCount).toBe(0); // no tenant context: nothing visible
+    const n = await withTenant(app, ctx(tenantA), (c) => c.query('SELECT count(*)::int AS n FROM cp.app_user'));
+    expect(n.rows[0].n).toBeGreaterThanOrEqual(2);
+  });
+
+  it('rotating the password locks out the old one', async () => {
+    const old = pw;
+    pw = strongPassword();
+    await provisionAppLogin(db.pool, { login: LOGIN, password: pw });
+    const oldPool = track(createPool(urlFor(db.name, old), 1));
+    expect(await msg(oldPool.query('SELECT 1'))).toMatch(/password authentication failed/);
+    const newPool = track(createPool(urlFor(db.name, pw), 1));
+    expect((await newPool.query('SELECT 1 AS ok')).rows[0].ok).toBe(1);
+  });
+
+  it('health reports migrations_pending when migrations are missing', async () => {
+    const fresh = await createTestDb();
+    try {
+      await migrate(fresh.pool, [MIGRATIONS[0]!]); // 0001 only: the login cannot read the ledger yet
+      const app = track(createPool(urlFor(fresh.name, pw), 1));
+      expect((await checkDatabase(app)).reason).toBe('migrations_pending');
+      await migrate(fresh.pool); // applies 0002
+      expect(await checkDatabase(app)).toEqual({ status: 'ok', reason: null });
+    } finally { await fresh.drop(); }
+  });
+
+  it('health reports row_level_security_not_forced if protection was weakened', async () => {
+    const fresh = await createTestDb();
+    try {
+      await migrate(fresh.pool);
+      await fresh.pool.query('ALTER TABLE cp.app_user NO FORCE ROW LEVEL SECURITY');
+      const app = track(createPool(urlFor(fresh.name, pw), 1));
+      expect((await checkDatabase(app)).reason).toBe('row_level_security_not_forced');
+    } finally { await fresh.drop(); }
+  });
+
+  it('health reports database_unreachable instead of crashing', async () => {
+    const dead = track(createPool('postgresql://nobody:pw@127.0.0.1:1/none', 1));
+    expect(await checkDatabase(dead)).toEqual({ status: 'degraded', reason: 'database_unreachable' });
   });
 });

@@ -5,8 +5,13 @@ const IDENT = /^[a-z_][a-z0-9_]{0,62}$/;
 
 export type DataMode = 'synthetic' | 'real';
 
+export type { Pool, PoolClient } from 'pg';
+
 export function createPool(databaseUrl: string, max = 5): Pool {
-  return new Pool({ connectionString: databaseUrl, max });
+  const pool = new Pool({ connectionString: databaseUrl, max });
+  // An idle connection dropped by the server must not crash the process.
+  pool.on('error', () => undefined);
+  return pool;
 }
 
 export interface TenantContext {

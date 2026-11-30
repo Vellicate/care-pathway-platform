@@ -12,7 +12,7 @@
 | Growth plan | ₹499 a month plus GST: 5 team members, 1,500 free hours |
 | Team roles | Admin, Developer, Contributor, Viewer, Billing; two-step sign-in (authenticator app or passkey) and an option to require it for the workspace; audit logs |
 | PostgreSQL | Versions 18, 17 and 16. Free database: 1 GB, 256 MB RAM, 0.1 CPU, 20 connections, **no backups**, paused after 7 days without queries. Paid sizes start at ₹299 a month plus GST with nightly backups kept 7 days |
-| Extensions | pgcrypto, pg_trgm and others are enabled from the dashboard; **pgvector is described as available on paid sizes** |
+| Extensions | pgcrypto, pg_trgm and others are enabled from the dashboard; pgvector is described as paid-only. **Measured 28 Nov 2026: all three install on the free database** (see section 1A) |
 | Deploy hook | A private URL: one POST request starts a deploy (used by CI below) |
 
 **Not yet confirmed (check these first, "S0-V")**
@@ -24,6 +24,18 @@
 6. Whether inbound IP rules exist on the free plan.
 7. How to read runtime logs: in-dashboard logs are listed as "coming soon"; build logs and the CLI exist.
 8. Several compliance pages are listed as "coming soon" (certifications, shared responsibility model, penetration-test policy, high availability). That is acceptable for synthetic test data. **It matters a great deal before any real patient data.**
+
+## 1A. Measured results of the capability check (28 Nov 2026, free PostgreSQL, run as the `postgres` login)
+
+| Question | Result |
+|---|---|
+| Version | PostgreSQL **18.6**; `max_connections` is **20** (keep pools small) |
+| Extensions from SQL | `pgcrypto`, `pg_trgm` and `vector` (**pgvector 0.8.7**) all install on the free database |
+| Create the application role, grant it, switch to it | Works |
+| Row-level security | Works for an ordinary role. **The only supplied login, `postgres`, is a superuser that bypasses it** (so the service must never use it) |
+| Reachability | The database is reachable **from the internet** (password and TLS only), although the dashboard says "workspace only". Acceptable for synthetic data, **not acceptable for production** |
+
+Consequence: the application connects only as a limited login (`care_app_login`) created by `scripts/voroa-db-setup.ps1`; the service refuses to start with a superuser or row-level-security-bypassing login.
 
 ## 2. Steps
 
@@ -39,7 +51,14 @@
 2. Start on the free size to prove the connection. **Upgrade to DB Starter before you rely on backups or pgvector** (the later increments need pgvector).
 3. In the database's extension settings, enable **pgcrypto** and **pg_trgm** (and pgvector once on a paid size).
 4. Copy the connection string from the Connect tab. It is shown once: store it only in Voroa's environment variables, never in the repository or in chat. Use the internal (private network) address from the service, not the public one.
-5. Do not give the application the main administrator login long term. Create a separate database user for the application later (the "Database users" page), after S0-V item 2.
+5. **Do not give the web service the `postgres` login.** Run `scripts/voroa-db-setup.ps1` (section 2A) once; it creates the limited application login and puts the application's address on your clipboard.
+
+### 2A. Prepare the database (once)
+From the repository folder, with Node 22 or newer installed:
+```
+powershell -ExecutionPolicy Bypass -File .\scripts\voroa-db-setup.ps1
+```
+(If Windows says scripts are disabled, the `-ExecutionPolicy Bypass` part above is what allows this one run.) It asks you to click **Copy new URL** in Voroa, reads the administrator address from the clipboard, creates the limited login with a random password, runs the migrations, checks that everything is safe, and puts the **application's** address on your clipboard, hidden. Paste it into the web service as `DATABASE_URL`. Run it again any time to rotate the application password (then update `DATABASE_URL` in Voroa and redeploy). **The script was not run on Windows PowerShell by its author; report any message that looks wrong.**
 
 ### C. Web service
 1. Dashboard, then **Connect GitHub**. When GitHub asks which repositories Voroa may read, choose **only `care-pathway-platform`**. This repository is private and Voroa builds your code, so keep its access narrow, and review it in GitHub, Settings, Applications.
@@ -53,7 +72,7 @@
 | `APP_ENV` | `test` |
 | `DATA_MODE` | `synthetic` |
 | `AI_PROVIDER` | `none` |
-| `DATABASE_URL` | the internal connection string from step B4 |
+| `DATABASE_URL` | the **application login's** address from the setup script in section 2A (never the `postgres` address) |
 
    Do **not** set `PORT`; Voroa provides it and the service reads it. Do **not** set `REAL_DATA_GATE_REF`.
 6. Health check path: `/healthz`.
@@ -77,10 +96,10 @@ Limits to know: until the repository is moved to an organisation on the Team pla
 curl -i https://<name>.onvoroa.com/healthz     # 200 {"status":"ok"}
 curl -i https://<name>.onvoroa.com/readyz      # 200, dataMode "synthetic", banner "TEST: synthetic data only..."
 ```
-Check the headers `X-Data-Mode: synthetic` and `X-Banner`. Then prove the safety guard in the real environment: temporarily set `DATA_MODE` to `real`, redeploy, and confirm the deploy **fails to start** with the log message "refusing to start" (a failed start is the correct result). Set it back to `synthetic` and redeploy.
+`/readyz` now also reports the database: `"database":{"status":"ok"}`. If it answers 503 with a reason (`migrations_pending`, `database_user_too_privileged`, `database_unreachable`, `row_level_security_not_forced`), that reason says what to fix. Check the headers `X-Data-Mode: synthetic` and `X-Banner`. Then prove the safety guard in the real environment: temporarily set `DATA_MODE` to `real`, redeploy, and confirm the deploy **fails to start** with the log message "refusing to start" (a failed start is the correct result). Set it back to `synthetic` and redeploy.
 
 ### F. Database migrations
-The service does not use the database yet (the next increment wires it). Voroa's "one-off jobs" feature is not available yet, so we will choose how to run migrations when we wire it: run them at service start, from the CLI over the platform's shell, or from CI. Do not run them by hand from a laptop against the database until that is decided.
+Migrations are run by `scripts/voroa-db-setup.ps1` (section 2A) from an administrator's computer, because Voroa's "one-off jobs" feature is not available yet and the database accepts connections from the internet. The service itself never migrates and never holds administrator rights.
 
 ## 3. Before real patient data (not now)
 

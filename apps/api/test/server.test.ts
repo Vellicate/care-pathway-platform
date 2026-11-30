@@ -62,3 +62,31 @@ describe('api shell', () => {
     expect(audit.verify().ok).toBe(true);
   });
 });
+
+describe('readiness with a database', () => {
+  const withDb = loadConfig({ APP_ENV: 'test', DATABASE_URL: 'postgresql://x/y' });
+  const run = async (probe: () => Promise<{ status: 'ok' | 'degraded'; reason: string | null } | null>) => {
+    const s = createApp(withDb, new InMemoryAuditLog(), probe as never);
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/readyz`;
+    const res = await fetch(url);
+    const out = { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    await new Promise<void>((r) => s.close(() => r()));
+    return out;
+  };
+  it('is ready when the database is healthy', async () => {
+    const r = await run(async () => ({ status: 'ok', reason: null }));
+    expect(r.status).toBe(200);
+    expect(r.body['database']).toEqual({ status: 'ok' });
+  });
+  it('is NOT ready (503) when the database is degraded, and says only the reason code', async () => {
+    const r = await run(async () => ({ status: 'degraded', reason: 'migrations_pending' }));
+    expect(r.status).toBe(503);
+    expect(r.body['status']).toBe('not_ready');
+    expect(r.body['database']).toEqual({ status: 'degraded', reason: 'migrations_pending' });
+  });
+  it('reports "not_configured" when no database is configured', async () => {
+    const res = await fetch(`${base}/readyz`);
+    expect(((await res.json()) as Record<string, unknown>)['database']).toEqual({ status: 'not_configured' });
+  });
+});

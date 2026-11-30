@@ -18,5 +18,7 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'tools/*/test/**/*.test.ts'],
     environment: 'node',
+    // Database tests share cluster-level roles, so test files run one at a time.
+    fileParallelism: false,
   },
 });

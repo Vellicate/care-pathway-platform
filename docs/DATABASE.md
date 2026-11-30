@@ -20,7 +20,7 @@ All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appR
 ## Setting up a database
 
 1. An administrator runs `provisionAppRole` once (it creates the `care_app` role without login).
-2. Grant `care_app` to the login role the application connects as (`GRANT care_app TO <login_role>`), so `SET LOCAL ROLE care_app` works.
+2. Create the application login (not a superuser, no bypass of row-level security) and grant `care_app` to it. `provisionAppLogin` / `npm run db:setup` do both.
 3. Run `migrate(pool)`. It is forward-only, runs each migration in a transaction, holds an advisory lock, and refuses to continue if an applied migration was edited.
 
 ## Running the tests
@@ -30,6 +30,6 @@ All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appR
 
 ## Open points (spike S0, on Render's free PostgreSQL)
 
-- Whether the free database's user may `CREATE ROLE` and `CREATE EXTENSION`. If it cannot create `care_app`, the application can connect as the owner: row-level security is forced, so the owner is still subject to it, but the owner can change policies, so this is acceptable for the test tier only.
+- **Measured on Voroa (28 Nov 2026):** `CREATE ROLE` and `CREATE EXTENSION` (pgcrypto, pg_trgm, pgvector) work for the supplied `postgres` login, which is a superuser that **bypasses row-level security**. There is **no owner fallback** on such a database: the application must use a limited login. `npm run db:setup` creates it, and the service refuses to start with a superuser or bypass-RLS login.
 - Free databases have no backups and expire after 30 days (rotation rehearsal, design pack DP-02).
 - Tested here on PostgreSQL 16; CI runs 18. Treat 18 as unverified until the first CI run passes.
