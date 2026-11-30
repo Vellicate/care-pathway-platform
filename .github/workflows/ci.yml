@@ -16,6 +16,22 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Throwaway PostgreSQL for the database tests. Version 18 is the target (design pack DP-08).
+    # The password below belongs to this disposable CI container only; it protects nothing.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:ci-only-password@localhost:5432/postgres
     steps:
       # Actions are pinned to commit SHAs. Dependabot (github-actions ecosystem) proposes updates.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, resolved 22 Nov 2026
@@ -27,7 +43,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - name: Tests (unit and database)
+        run: npm test
       - name: Architecture rules (no vendor SDKs in business code, reviewed dependencies only)
         run: npm run arch-check
       - name: Synthetic-data and secret scan

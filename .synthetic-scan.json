@@ -1,6 +1,8 @@
 {
   "allowEmails": [],
   "allowDomains": [],
-  "allowStrings": [],
+  "allowStrings": [
+    "ci-only-password"
+  ],
   "excludePaths": []
 }

@@ -4,7 +4,7 @@ Greenfield build of Care Pathway India under the master prompt (v4.5 approved; v
 
 > **Synthetic data only.** Nothing in this repository may contain real patient data, real credentials or real personal identifiers. The application refuses to start with real data in any environment except production **and** only with a real-data gate reference. No such gate has been passed. See `docs/SYNTHETIC_DATA_POLICY.md`.
 
-## Status (step 3 of master prompt section 18, first increment)
+## Status (step 3 of master prompt section 18, increments 1 and 2)
 
 Built and tested:
 
@@ -16,15 +16,20 @@ Built and tested:
 | Configuration guard | Fail-closed start-up rules for environment, data mode, real-data gate and free-tier AI (`packages/config`) | DP-02 section 3 |
 | Service shell | Minimal HTTP service with health and readiness, security headers, the synthetic-data banner, correlation ids and audited requests (`apps/api`) | DP-02 |
 | Repository protections | Architecture rules, synthetic-data and secret scan, smoke test of the built service, CI workflow, dependency updates (`tools`, `.github`) | DP-01, DP-09 |
+| Access-control policy | Deny-by-default decisions with reasons and obligations: tenant and data-mode isolation, strong and fresh step-up for privileged actions, separation of duties, no self-granted roles, break-glass read with mandatory review. **Clinical record access is denied for every role** until the scope-of-practice matrix (D7) is supplied (`packages/policy`) | DP-03 section 4 |
+| Sessions | Opaque tokens stored as hashes, refresh rotation with theft detection (reuse revokes the session), device binding, idle and absolute timeouts, step-up (`packages/sessions`) | DP-03 section 3 |
+| Application login and database self-check | `npm run db:setup` creates a limited login (never a superuser), the service refuses to start with a superuser or bypass-RLS login, and `/readyz` reports the database state (`packages/adapters-postgres`, `tools/db`, `scripts/voroa-db-setup.ps1`) | DP-08, DP-03 |
+| PostgreSQL layer | Forward-only migrations, tenant isolation by forced row-level security, data-mode trigger, append-only hash-chained audit table, least-privilege application role (`packages/adapters-postgres`, see `docs/DATABASE.md`) | DP-08 section 8, DP-03 |
 | Test-tier definition | Draft Render blueprint, **not yet applied or validated** (`infra/render.yaml`) | DP-02 |
 
-Not built yet (next increments, in this order): PostgreSQL access and migrations; authentication and the policy engine; patient, encounter and append-only history; the ZIP importer; the platform spike. No clinical endpoints exist. No clinical content is in this repository.
+Not built yet (next increments, in this order): connecting the policy and sessions to the API (a protected endpoint and a PostgreSQL-backed session store); passkey sign-in through the identity provider (needs the spike); patient, encounter and append-only history; the ZIP importer; the platform spike. No clinical endpoints exist. No clinical content is in this repository.
 
 ## Commands
 
 ```
 npm ci
 npm run verify      # typecheck, tests, architecture rules, synthetic scan, build, smoke test
+npm run test:unit   # tests without a database (database tests need TEST_DATABASE_URL, see docs/DATABASE.md)
 ```
 
 Requires Node 22. The single build output is `apps/api/dist/main.mjs`.
@@ -43,4 +48,4 @@ Requires Node 22. The single build output is `apps/api/dist/main.mjs`.
 - `apps/api` the service shell
 - `tools/*` architecture check, synthetic scan, smoke test
 - `infra/` environment definitions
-- `docs/` decisions, policies and setup guides
+- `docs/` decisions, policies and setup guides (`HOSTING_VOROA.md` for the test environment and deploys)

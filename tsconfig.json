@@ -15,7 +15,10 @@
       "@care-pathway/ports": ["./packages/ports/src/index.ts"],
       "@care-pathway/audit": ["./packages/audit/src/index.ts"],
       "@care-pathway/package-lifecycle": ["./packages/package-lifecycle/src/index.ts"],
-      "@care-pathway/config": ["./packages/config/src/index.ts"]
+      "@care-pathway/config": ["./packages/config/src/index.ts"],
+      "@care-pathway/policy": ["./packages/policy/src/index.ts"],
+      "@care-pathway/sessions": ["./packages/sessions/src/index.ts"],
+      "@care-pathway/adapters-postgres": ["./packages/adapters-postgres/src/index.ts"]
     }
   },
   "include": ["packages/*/src", "packages/*/test", "apps/*/src", "apps/*/test", "tools", "vitest.config.ts"]

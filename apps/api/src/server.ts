@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AuditLog } from '@care-pathway/audit';
 import type { AppConfig } from '@care-pathway/config';
+import type { DatabaseHealth } from '@care-pathway/adapters-postgres';
 
 export const SERVICE_VERSION = '0.0.1';
 const CORRELATION = /^[A-Za-z0-9-]{8,64}$/;
@@ -32,12 +33,19 @@ function send(res: ServerResponse, status: number, body: unknown, config: AppCon
   res.end(payload);
 }
 
+/** Returns the database health, or null when no database is configured. */
+export type DatabaseProbe = () => Promise<DatabaseHealth | null>;
+
 /**
  * Minimal service shell. It has no clinical endpoints yet; it proves configuration, headers,
  * correlation identifiers and audit wiring. Authentication and policy come next (design pack DP-03).
  */
-export function createApp(config: AppConfig, audit: AuditLog): Server {
+export function createApp(config: AppConfig, audit: AuditLog, probe: DatabaseProbe = async () => null): Server {
   return createServer((req: IncomingMessage, res: ServerResponse) => {
+    void handle(req, res);
+  });
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const incoming = req.headers['x-correlation-id'];
     const correlationId = typeof incoming === 'string' && CORRELATION.test(incoming) ? incoming : randomUUID();
     const route = routeFor(req.url);
@@ -50,7 +58,11 @@ export function createApp(config: AppConfig, audit: AuditLog): Server {
     } else if (route === 'healthz') {
       body = { status: 'ok' };
     } else if (route === 'readyz') {
-      body = { status: 'ready', environment: config.env, dataMode: config.dataMode, banner: config.banner, version: SERVICE_VERSION };
+      const db = config.databaseConfigured ? await probe() : null;
+      const dbBody = db === null ? { status: 'not_configured' } : { status: db.status, ...(db.reason ? { reason: db.reason } : {}) };
+      const ready = db === null || db.status === 'ok';
+      status = ready ? 200 : 503;
+      body = { status: ready ? 'ready' : 'not_ready', environment: config.env, dataMode: config.dataMode, banner: config.banner, version: SERVICE_VERSION, database: dbBody };
     } else {
       status = 404;
       body = { error: 'not_found' };
@@ -66,5 +78,5 @@ export function createApp(config: AppConfig, audit: AuditLog): Server {
       refs: { status: String(status) },
     });
     send(res, status, body, config, correlationId);
-  });
+  }
 }

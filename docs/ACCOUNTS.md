@@ -1,5 +1,7 @@
 # Hosting accounts for the test tier (Render and Cloudflare)
 
+> **Update 25 Nov 2026:** the test tier now uses **Voroa** (Mumbai) instead of Render. Section 1 below (Render) is **superseded**; the same reasoning applies to Voroa (use a separate workspace, not one shared with other projects) and is in `docs/HOSTING_VOROA.md`. Section 2 (Cloudflare) is now optional: Voroa provides HTTPS and custom domains itself, and the access gate can use Voroa's inbound IP rules if available on the plan.
+
 Decision status: **recommended 22 Nov 2026, awaiting the owner's confirmation of the billing entity (section 3).** Facts below were checked against Render's and Cloudflare's own documentation on 22 November 2026; limits change, so re-check in spike S0.
 
 ## 1. Render: same login, separate workspace
