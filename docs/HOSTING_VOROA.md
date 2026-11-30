@@ -104,3 +104,17 @@ Migrations are run by `scripts/voroa-db-setup.ps1` (section 2A) from an administ
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.
+
+## 4. If the build succeeds but the service does not start
+
+The service writes one line first, `starting`, which lists which settings exist (names only, never values), then either `listening` or `refusing to start` with the reason. Read it in the service's runtime logs. The build log alone does not show it.
+
+| What the log or `/readyz` shows | Meaning | Fix |
+|---|---|---|
+| `refusing to start: invalid configuration` and an issue text | A setting is missing or wrong (`APP_ENV`, `DATA_MODE`, `AI_PROVIDER`, or `DATABASE_URL` not a PostgreSQL address) | Correct the environment variable and redeploy |
+| `refusing to start: the database login is a superuser...` | `DATABASE_URL` holds the **administrator** (`postgres`) address | Run `scripts/voroa-db-setup.ps1` and paste the application address it leaves on the clipboard |
+| no log line at all, and the platform's health check fails | The platform probes a path the service did not answer | The service now answers 200 on both `/` and `/healthz`; set the health check path to `/healthz` |
+| `hasPort: false` in the `starting` line | The platform did not supply `PORT` | Tell the project team; do not set it by hand without advice |
+| Voroa page "Starting your app... resting to save resources" | Free services can be put to sleep and woken by the first visit | Wait a few seconds and reload; check the Free plan hours |
+
+Node version: Voroa built with Node 20 even though the repository declares 22. The service was tested on both and runs on 20; select Node 22 in the service settings if the option exists (the setting name is not confirmed).

@@ -8,6 +8,16 @@ function log(level: 'info' | 'error', message: string, extra: Record<string, str
   process.stdout.write(JSON.stringify({ level, message, ...extra }) + '\n');
 }
 
+// First line of output, before anything can fail: which settings exist (names only, never values).
+log('info', 'starting', {
+  node: process.version,
+  hasAppEnv: process.env['APP_ENV'] !== undefined,
+  hasDataMode: process.env['DATA_MODE'] !== undefined,
+  hasAiProvider: process.env['AI_PROVIDER'] !== undefined,
+  hasDatabaseUrl: Boolean(process.env['DATABASE_URL']),
+  hasPort: process.env['PORT'] !== undefined,
+});
+
 let config;
 try {
   config = loadConfig(process.env);

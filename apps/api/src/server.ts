@@ -7,10 +7,11 @@ import type { DatabaseHealth } from '@care-pathway/adapters-postgres';
 export const SERVICE_VERSION = '0.0.1';
 const CORRELATION = /^[A-Za-z0-9-]{8,64}$/;
 
-type RouteName = 'healthz' | 'readyz' | 'unknown';
+type RouteName = 'root' | 'healthz' | 'readyz' | 'unknown';
 
 function routeFor(url: string | undefined): RouteName {
   const path = (url ?? '').split('?')[0];
+  if (path === '/') return 'root';
   if (path === '/healthz') return 'healthz';
   if (path === '/readyz') return 'readyz';
   return 'unknown';
@@ -55,7 +56,8 @@ export function createApp(config: AppConfig, audit: AuditLog, probe: DatabasePro
     if (req.method !== 'GET') {
       status = 405;
       body = { error: 'method_not_allowed' };
-    } else if (route === 'healthz') {
+    } else if (route === 'healthz' || route === 'root') {
+      // Some platforms probe "/" by default; both answer 200 with the same minimal body.
       body = { status: 'ok' };
     } else if (route === 'readyz') {
       const db = config.databaseConfigured ? await probe() : null;
