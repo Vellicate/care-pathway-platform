@@ -3,6 +3,24 @@ import { ConfigError, SYNTHETIC_BANNER, loadConfig } from '../src/index.js';
 
 const run = (env: Record<string, string>) => () => loadConfig(env);
 
+describe('test login switch', () => {
+  const secret = 'S'.repeat(32);
+  it('is off by default and on when a long enough secret is set', () => {
+    expect(loadConfig({ APP_ENV: 'test' }).testLoginEnabled).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', TEST_LOGIN_SECRET: secret }).testLoginEnabled).toBe(true);
+  });
+  it('refuses a short secret', () => {
+    expect(() => loadConfig({ APP_ENV: 'test', TEST_LOGIN_SECRET: 'short' })).toThrow(/at least 24/);
+  });
+  it('refuses to exist in production or with real data', () => {
+    expect(() => loadConfig({ APP_ENV: 'production', DATA_MODE: 'real', REAL_DATA_GATE_REF: 'GATE-2027-001', TEST_LOGIN_SECRET: secret })).toThrow(/must never exist in production/);
+    expect(() => loadConfig({ APP_ENV: 'production', TEST_LOGIN_SECRET: secret })).toThrow();
+  });
+  it('does not keep the secret in the config object', () => {
+    expect(JSON.stringify(loadConfig({ APP_ENV: 'test', TEST_LOGIN_SECRET: secret }))).not.toContain(secret);
+  });
+});
+
 describe('diagnostics switch', () => {
   it('is off by default and on only when set to true', () => {
     expect(loadConfig({ APP_ENV: 'test' }).diagnostics).toBe(false);

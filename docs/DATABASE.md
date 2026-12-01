@@ -13,6 +13,10 @@ PostgreSQL is the canonical database in every environment (decision D29). Target
 | Append-only triggers | Update, delete and truncate on `audit_event` are refused, even for a superuser |
 | Privileges | The application role `care_app` can read and insert; it cannot delete, and cannot change the audit log |
 
+## Roles, sessions and tokens (migration 0003)
+
+`role_assignment`, `session` and `session_token` are tenant-scoped with forced row-level security. Their foreign keys **include the tenant** (for example `(tenant_id, user_id)` references `app_user (tenant_id, id)`), because PostgreSQL checks foreign keys without applying row-level security: a plain reference would let a row in one tenant point at a user of another. Session tokens are stored only as SHA-256 hashes, and a token is `<tenantId>.<random>` so the service knows which tenant context to open before it can look the token up.
+
 ## How the application uses it
 
 All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appRole }, fn)`. It opens a transaction, switches to the unprivileged role, and sets the tenant and data-mode context for that transaction only, so nothing leaks to the next user of a pooled connection.

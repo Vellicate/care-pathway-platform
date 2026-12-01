@@ -1,7 +1,9 @@
-import { InMemoryAuditLog } from '@care-pathway/audit';
+import { InMemoryAuditLog, verifyChain } from '@care-pathway/audit';
 import { ConfigError, loadConfig } from '@care-pathway/config';
-import { checkDatabase, createPool, describeConnectionString, type DatabaseHealth } from '@care-pathway/adapters-postgres';
+import { PostgresAuditStore, PostgresDirectory, PostgresSessionStore, checkDatabase, createPool, describeConnectionString, type DatabaseHealth, type Pool } from '@care-pathway/adapters-postgres';
+import { SessionService } from '@care-pathway/sessions';
 import { createApp, type DatabaseProbe } from './server.js';
+import type { ApiServices } from './services.js';
 
 function log(level: 'info' | 'error', message: string, extra: Record<string, string | number | boolean> = {}): void {
   // Structured, never contains clinical text or secrets.
@@ -52,29 +54,52 @@ try {
 }
 
 let probe: DatabaseProbe = async () => null;
+let pool: Pool | undefined;
 if (config.databaseConfigured && databaseUrl) {
-  const pool = createPool(databaseUrl, 3);
+  const p = createPool(databaseUrl, 5);
+  pool = p;
   // Cache the check briefly so frequent health probes cannot exhaust the small connection limit.
   let cached: { at: number; value: DatabaseHealth } | null = null;
   probe = async () => {
     if (cached && Date.now() - cached.at < 10_000) return cached.value;
-    const value = await checkDatabase(pool);
+    const value = await checkDatabase(p);
     cached = { at: Date.now(), value };
     if (value.status !== 'ok') log('error', 'database check', { status: value.status, reason: value.reason ?? 'none', cause: value.cause ?? 'none' });
     return value;
   };
-  const first = await checkDatabase(pool);
+  const first = await checkDatabase(p);
   if (first.reason === 'database_user_too_privileged') {
     // Tenant isolation would silently not apply to a superuser. Never run like that.
     log('error', 'refusing to start: the database login is a superuser or bypasses row-level security; use the application login');
-    await pool.end().catch(() => undefined);
+    await p.end().catch(() => undefined);
     process.exit(1);
   }
   log(first.status === 'ok' ? 'info' : 'error', 'database check', { status: first.status, reason: first.reason ?? 'none', cause: first.cause ?? 'none' });
 }
 
+// Protected /v0 routes: sessions, directory and audit on PostgreSQL, inside each tenant's row-level-security context.
+let services: ApiServices | undefined;
+if (pool) {
+  const appRole = process.env['DB_APP_ROLE'] ?? 'care_app';
+  const auditStore = new PostgresAuditStore(pool);
+  const ctxFor = (tenantId: string) => ({ tenantId, dataMode: config.dataMode, appRole });
+  services = {
+    sessions: new SessionService(new PostgresSessionStore(pool, config.dataMode, appRole)),
+    directory: new PostgresDirectory(pool, config.dataMode, appRole),
+    audit: {
+      append: (tenantId, input) => auditStore.append(ctxFor(tenantId), input),
+      recent: async (tenantId, limit) => { const all = await auditStore.events(ctxFor(tenantId)); return { events: all.slice(-limit), chainOk: verifyChain(all).ok }; },
+    },
+    ...(config.testLoginEnabled ? { testLoginSecret: process.env['TEST_LOGIN_SECRET'] as string } : {}),
+  };
+  log('info', 'protected routes enabled', { testLogin: config.testLoginEnabled });
+} else if (config.testLoginEnabled) {
+  log('error', 'refusing to start: the test login needs a database (set APP_DATABASE_URL)');
+  process.exit(1);
+}
+
 const audit = new InMemoryAuditLog();
-const server = createApp(config, audit, probe, addressInfo);
+const server = createApp(config, audit, probe, addressInfo, services);
 server.listen(config.port, '0.0.0.0', () => {
   log('info', 'listening', { port: config.port, environment: config.env, dataMode: config.dataMode });
 });

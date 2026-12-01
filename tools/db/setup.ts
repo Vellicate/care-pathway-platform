@@ -1,10 +1,11 @@
-import { checkDatabase, createPool, migrate, provisionAppLogin, provisionAppRole } from '@care-pathway/adapters-postgres';
+import { checkDatabase, createPool, migrate, provisionAppLogin, provisionAppRole, seedSynthetic } from '@care-pathway/adapters-postgres';
 
 /**
  * One-time (and repeatable) database setup, run by an administrator against a TEST or staging database.
  *   ADMIN_DATABASE_URL  administrator connection string (never printed)
  *   APP_DB_PASSWORD     password for the application login, at least 24 characters (never printed)
  *   APP_DB_LOGIN        optional, default care_app_login
+ *   SEED_SYNTHETIC      optional, "true" to add the obviously synthetic test tenants and users (test tier only)
  * Creates the unprivileged role and login, applies migrations, then proves the login is safe by
  * connecting as it and running the health check. Prints results only, never secrets.
  */
@@ -38,6 +39,10 @@ try {
   const health = await checkDatabase(appPool);
   console.log(`${health.status === 'ok' ? 'ok ' : 'FAIL'} health check as the application login: ${health.status}${health.reason ? ` (${health.reason})` : ''}`);
   if (health.status !== 'ok') process.exitCode = 1;
+  else if (process.env['SEED_SYNTHETIC'] === 'true') {
+    const seeded = await seedSynthetic(appPool, 'care_app'); // as the limited login, so row-level security is exercised
+    console.log(`ok  synthetic test data present: ${seeded.tenants} tenants, ${seeded.users} users`);
+  }
 } catch (e) {
   console.error('FAIL ' + (e instanceof Error ? e.message : 'unknown error'));
   process.exitCode = 1;

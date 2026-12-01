@@ -5,3 +5,6 @@ export * from './audit-store.js';
 export * from './setup.js';
 export * from './health.js';
 export * from './connection-info.js';
+export * from './session-store.js';
+export * from './directory.js';
+export * from './seed.js';

@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
-import { createPool, migrate, provisionAppLogin, provisionAppRole } from '@care-pathway/adapters-postgres';
+import { SYNTHETIC_TENANT_A, SYNTHETIC_USERS, createPool, migrate, provisionAppLogin, provisionAppRole, seedSynthetic } from '@care-pathway/adapters-postgres';
 
 /**
  * Smoke test of the BUILT service (not the source): proves the bundle starts, serves the banner,
@@ -56,6 +56,32 @@ async function startsAndServes(extraEnv: Record<string, string> = {}, label = 'b
 
 await startsAndServes();
 
+/** The protected routes of the built service against a real database: login, identity, audit. */
+async function protectedRoutes(appUrl: string): Promise<void> {
+  const seedPool = createPool(appUrl, 2);
+  try { await seedSynthetic(seedPool, 'care_app'); } finally { await seedPool.end(); }
+  const secret = randomBytes(24).toString('hex');
+  const port = 19_000 + Math.floor(Math.random() * 900);
+  const child = spawn(process.execPath, [BUNDLE], { env: { PATH: process.env['PATH'] ?? '', APP_ENV: 'test', PORT: String(port), APP_DATABASE_URL: appUrl, TEST_LOGIN_SECRET: secret }, stdio: 'ignore' });
+  const admin = SYNTHETIC_USERS.find((u) => u.role === 'administrator' && u.tenantId === SYNTHETIC_TENANT_A)!;
+  const j = async (method: string, path: string, headers: Record<string, string> = {}, body?: unknown) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: (await r.json().catch(() => null)) as Record<string, any> | null };
+  };
+  try {
+    for (let i = 0; i < 40; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/healthz`)).status === 200) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 100)); }
+    check('protected routes: /v0/me needs a token', (await j('GET', '/v0/me')).status === 401);
+    check('protected routes: wrong test secret is refused', (await j('POST', '/v0/test/login', { 'x-test-login-secret': 'w'.repeat(32) }, { tenantId: SYNTHETIC_TENANT_A, userId: admin.id })).status === 401);
+    const login = await j('POST', '/v0/test/login', { 'x-test-login-secret': secret }, { tenantId: SYNTHETIC_TENANT_A, userId: admin.id });
+    check('protected routes: synthetic administrator signs in', login.status === 200, JSON.stringify(login.body));
+    const token = String(login.body?.['accessToken'] ?? '');
+    const me = await j('GET', '/v0/me', { authorization: `Bearer ${token}` });
+    check('protected routes: identity and role come from the database', me.status === 200 && JSON.stringify(me.body?.['roles']) === '["administrator"]', JSON.stringify(me.body));
+    const audit = await j('GET', '/v0/audit', { authorization: `Bearer ${token}` });
+    check('protected routes: audit log readable by the administrator, chain intact', audit.status === 200 && audit.body?.['chainOk'] === true, JSON.stringify(audit.body).slice(0, 200));
+  } finally { child.kill('SIGTERM'); }
+}
+
 /** Database checks of the built service, against a throwaway database. Skipped loudly when none is configured. */
 async function databaseChecks(): Promise<void> {
   const adminUrl = process.env['TEST_DATABASE_URL'];
@@ -73,6 +99,7 @@ async function databaseChecks(): Promise<void> {
     await startsAndServes({ DATABASE_URL: withDb(login, pw) }, 'service with the application login');
     // A platform-supplied administrator DATABASE_URL must not matter when APP_DATABASE_URL holds the limited login.
     await startsAndServes({ DATABASE_URL: withDb(), APP_DATABASE_URL: withDb(login, pw) }, 'service preferring APP_DATABASE_URL over an administrator DATABASE_URL');
+    await protectedRoutes(withDb(login, pw));
   } finally {
     await admin.end().catch(() => undefined);
     await adminRoot.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => undefined);

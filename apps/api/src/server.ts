@@ -3,6 +3,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AuditLog } from '@care-pathway/audit';
 import type { AppConfig } from '@care-pathway/config';
 import type { DatabaseHealth } from '@care-pathway/adapters-postgres';
+import { sendJson } from './http.js';
+import { handleV0 } from './routes.js';
+import type { ApiServices } from './services.js';
 
 export const SERVICE_VERSION = '0.0.1';
 const CORRELATION = /^[A-Za-z0-9-]{8,64}$/;
@@ -15,23 +18,6 @@ function routeFor(url: string | undefined): RouteName {
   if (path === '/healthz') return 'healthz';
   if (path === '/readyz') return 'readyz';
   return 'unknown';
-}
-
-function send(res: ServerResponse, status: number, body: unknown, config: AppConfig, correlationId: string): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(payload),
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-    'Referrer-Policy': 'no-referrer',
-    'X-Environment': config.env,
-    'X-Data-Mode': config.dataMode,
-    'X-Correlation-Id': correlationId,
-    ...(config.banner ? { 'X-Banner': config.banner } : {}),
-  });
-  res.end(payload);
 }
 
 /** Returns the database health, or null when no database is configured. */
@@ -47,6 +33,8 @@ export function createApp(
   probe: DatabaseProbe = async () => null,
   /** Safe, non-secret description of the saved database address; shown by /readyz only when config.diagnostics is on. */
   addressInfo: Record<string, string | number | boolean> = {},
+  /** Protected /v0 routes. Without it every /v0 path answers 404. */
+  services?: ApiServices,
 ): Server {
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void handle(req, res);
@@ -56,6 +44,10 @@ export function createApp(
     const incoming = req.headers['x-correlation-id'];
     const correlationId = typeof incoming === 'string' && CORRELATION.test(incoming) ? incoming : randomUUID();
     const route = routeFor(req.url);
+    if ((req.url ?? '').startsWith('/v0/')) {
+      if (!services) return sendJson(res, 404, { error: 'not_found' }, config, correlationId);
+      return handleV0(req, res, config, services, correlationId);
+    }
 
     let status = 200;
     let body: unknown;
@@ -88,6 +80,6 @@ export function createApp(
       correlationId,
       refs: { status: String(status) },
     });
-    send(res, status, body, config, correlationId);
+    sendJson(res, status, body, config, correlationId);
   }
 }
