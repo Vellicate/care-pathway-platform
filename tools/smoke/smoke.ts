@@ -44,7 +44,7 @@ async function startsAndServes(extraEnv: Record<string, string> = {}, label = 'b
     if (res) { const root = await fetch(`http://127.0.0.1:${port}/`); check(`${label}: root path answers 200`, root.status === 200); }
     if (res) {
       const body = (await res.json()) as { dataMode?: string; banner?: string; database?: { status?: string } };
-      if (extraEnv['DATABASE_URL']) check(`${label}: database reports ok`, body.database?.status === 'ok', JSON.stringify(body.database));
+      if (extraEnv['DATABASE_URL'] || extraEnv['APP_DATABASE_URL']) check(`${label}: database reports ok`, body.database?.status === 'ok', JSON.stringify(body.database));
       check('readyz reports synthetic data mode', body.dataMode === 'synthetic');
       check('readyz carries the test banner', typeof body.banner === 'string' && body.banner.startsWith('TEST:'));
       check('synthetic header present', res.headers.get('x-data-mode') === 'synthetic');
@@ -71,6 +71,8 @@ async function databaseChecks(): Promise<void> {
     await provisionAppRole(admin); await migrate(admin); await provisionAppLogin(admin, { login, password: pw });
     refuses('a superuser database login', { APP_ENV: 'test', DATABASE_URL: withDb() }, /superuser/);
     await startsAndServes({ DATABASE_URL: withDb(login, pw) }, 'service with the application login');
+    // A platform-supplied administrator DATABASE_URL must not matter when APP_DATABASE_URL holds the limited login.
+    await startsAndServes({ DATABASE_URL: withDb(), APP_DATABASE_URL: withDb(login, pw) }, 'service preferring APP_DATABASE_URL over an administrator DATABASE_URL');
   } finally {
     await admin.end().catch(() => undefined);
     await adminRoot.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => undefined);

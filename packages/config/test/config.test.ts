@@ -3,6 +3,18 @@ import { ConfigError, SYNTHETIC_BANNER, loadConfig } from '../src/index.js';
 
 const run = (env: Record<string, string>) => () => loadConfig(env);
 
+describe('database address variables', () => {
+  it('counts either APP_DATABASE_URL or DATABASE_URL as a configured database', () => {
+    expect(loadConfig({ APP_ENV: 'test', APP_DATABASE_URL: 'postgresql://u:p@h/d' }).databaseConfigured).toBe(true);
+    expect(loadConfig({ APP_ENV: 'test', DATABASE_URL: 'postgresql://u:p@h/d' }).databaseConfigured).toBe(true);
+    expect(loadConfig({ APP_ENV: 'test' }).databaseConfigured).toBe(false);
+  });
+  it('validates whichever of the two is set, and names it in the error', () => {
+    expect(() => loadConfig({ APP_ENV: 'test', APP_DATABASE_URL: 'db-host-only' })).toThrow(/APP_DATABASE_URL must be a PostgreSQL connection string/);
+    expect(() => loadConfig({ APP_ENV: 'test', DATABASE_URL: 'db-host-only' })).toThrow(/DATABASE_URL must be a PostgreSQL connection string/);
+  });
+});
+
 describe('configuration guard', () => {
   it('defaults to synthetic data and shows the banner', () => {
     const c = loadConfig({ APP_ENV: 'test' });

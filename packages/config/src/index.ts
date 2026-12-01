@@ -56,8 +56,13 @@ export function loadConfig(env: Env): AppConfig {
   const rawAi = env['AI_PROVIDER'] ?? 'none';
   if (rawAi !== 'none' && rawAi !== 'free_tier' && rawAi !== 'approved') issues.push('AI_PROVIDER must be "none", "free_tier" or "approved".');
 
-  const dbUrl = env['DATABASE_URL'];
-  if (dbUrl !== undefined && dbUrl !== '' && !/^postgres(ql)?:\/\//.test(dbUrl)) issues.push('DATABASE_URL must be a PostgreSQL connection string.');
+  // APP_DATABASE_URL (the application's limited login) wins over DATABASE_URL, which a hosting platform may
+  // fill in by itself with the administrator address. Whichever is used must be a PostgreSQL address.
+  const dbUrl = env['APP_DATABASE_URL'] || env['DATABASE_URL'];
+  for (const name of ['APP_DATABASE_URL', 'DATABASE_URL'] as const) {
+    const v = env[name];
+    if (v !== undefined && v !== '' && !/^postgres(ql)?:\/\//.test(v.trim())) issues.push(`${name} must be a PostgreSQL connection string.`);
+  }
 
   const gate = env['REAL_DATA_GATE_REF']?.trim() || null;
   if (gate !== null && !GATE_REF.test(gate)) issues.push('REAL_DATA_GATE_REF must look like an approval reference (6 to 64 identifier characters).');

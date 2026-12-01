@@ -14,15 +14,22 @@ log('info', 'starting', {
   hasAppEnv: process.env['APP_ENV'] !== undefined,
   hasDataMode: process.env['DATA_MODE'] !== undefined,
   hasAiProvider: process.env['AI_PROVIDER'] !== undefined,
+  hasAppDatabaseUrl: Boolean(process.env['APP_DATABASE_URL']),
   hasDatabaseUrl: Boolean(process.env['DATABASE_URL']),
   hasPort: process.env['PORT'] !== undefined,
 });
 
+// APP_DATABASE_URL (the application's limited login) takes priority over DATABASE_URL, which a hosting platform
+// may fill in by itself with the administrator address.
+const databaseVariable = process.env['APP_DATABASE_URL'] ? 'APP_DATABASE_URL' : process.env['DATABASE_URL'] ? 'DATABASE_URL' : null;
+const databaseUrl = databaseVariable ? process.env[databaseVariable] : undefined;
+if (process.env['APP_DATABASE_URL'] && process.env['DATABASE_URL']) log('info', 'both database variables are set; using APP_DATABASE_URL and ignoring DATABASE_URL');
+
 // Safe description of the database address (never the password): who, where, how, and a short fingerprint.
-if (process.env['DATABASE_URL']) {
-  const i = describeConnectionString(process.env['DATABASE_URL']);
+if (databaseUrl) {
+  const i = describeConnectionString(databaseUrl);
   log('info', 'database address as saved', {
-    valid: i.valid, user: i.user, host: i.host, port: i.port, database: i.database, sslMode: i.sslMode,
+    variable: databaseVariable ?? 'none', valid: i.valid, user: i.user, host: i.host, port: i.port, database: i.database, sslMode: i.sslMode,
     passwordLength: i.passwordLength, passwordFingerprint: i.passwordFingerprint, hasOuterWhitespace: i.hasOuterWhitespace, hasQuotes: i.hasQuotes,
   });
 }
@@ -39,7 +46,6 @@ try {
 }
 
 let probe: DatabaseProbe = async () => null;
-const databaseUrl = process.env['DATABASE_URL'];
 if (config.databaseConfigured && databaseUrl) {
   const pool = createPool(databaseUrl, 3);
   // Cache the check briefly so frequent health probes cannot exhaust the small connection limit.
