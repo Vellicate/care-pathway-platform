@@ -18,12 +18,14 @@
     "arch-check": "tsx tools/architecture-check/cli.ts",
     "synthetic-scan": "tsx tools/synthetic-scan/cli.ts",
     "build": "node tools/build/build.mjs",
-    "verify": "npm run typecheck && npm test && npm run arch-check && npm run synthetic-scan && npm run build && npm run smoke",
+    "verify": "npm run lockcheck && npm run typecheck && npm test && npm run arch-check && npm run synthetic-scan && npm run build && npm run smoke",
     "smoke": "tsx tools/smoke/smoke.ts",
     "test:unit": "vitest run --exclude \"**/*.db.test.ts\"",
     "test:db": "vitest run db.test",
     "start": "node apps/api/dist/main.mjs",
-    "db:setup": "tsx tools/db/setup.ts"
+    "db:setup": "tsx tools/db/setup.ts",
+    "intake": "node tools/build/build.mjs && tsx tools/intake/cli.ts",
+    "lockcheck": "npm ci --dry-run --ignore-scripts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

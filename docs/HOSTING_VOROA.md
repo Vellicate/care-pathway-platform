@@ -179,6 +179,12 @@ Setting it up (after section 2C):
 2. Run `scripts/voroa-db-setup.ps1` again (it applies migration 0004, adds a synthetic clinician and nurse, and rotates the application password), paste the new address into `APP_DATABASE_URL`, and redeploy.
 3. Run `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-records.ps1` (service address and test-login secret; 21 checks, ending in `ALL CHECKS PASSED`).
 
+## 2E. The importer's safe intake (dry run)
+
+`POST /v0/imports/check` checks an uploaded ZIP in a sandboxed process and returns a plain-language report. **Nothing is stored.** It needs `TEST_LOGIN_SECRET` (to sign in as the synthetic author), the database setup script run, and the build to include the worker file (`apps/api/dist/intake-worker.mjs`, produced by `npm run build`; the log line `importer intake` says `"enabled":true`). Limits on the test tier: 25 MB upload, one check at a time. Details, limits and the threat coverage are in `docs/IMPORTER.md`.
+
+Try it with `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-import.ps1` (service address, test-login secret, path to a ZIP). On Voroa the sandbox usually cannot isolate the network; the report says so (`network isolated: False`). The empty environment, memory and time limits still apply.
+
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.

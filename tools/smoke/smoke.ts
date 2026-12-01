@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
+import { makeDocx, makeZip } from '../../packages/zip-intake/test/zipmaker.js';
 import { SYNTHETIC_TENANT_A, SYNTHETIC_USERS, createPool, migrate, provisionAppLogin, provisionAppRole, seedSynthetic } from '@care-pathway/adapters-postgres';
 
 /**
@@ -98,6 +99,22 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const nl = await j('POST', '/v0/test/login', { 'x-test-login-secret': secret }, { tenantId: SYNTHETIC_TENANT_A, userId: nurse.id });
     const denied = await j('GET', `/v0/patients/${pid}/history`, { authorization: `Bearer ${String(nl.body?.['accessToken'] ?? '')}` });
     check('records: a nurse with no care relationship is refused', denied.status === 403, String(denied.status));
+
+    // The importer's safe intake, with its real sandbox, on the built service.
+    const author = SYNTHETIC_USERS.find((u) => u.role === 'author' && u.tenantId === SYNTHETIC_TENANT_A)!;
+    const al = await j('POST', '/v0/test/login', { 'x-test-login-secret': secret }, { tenantId: SYNTHETIC_TENANT_A, userId: author.id });
+    const up = async (token: string, body: Buffer) => {
+      const r = await fetch(`http://127.0.0.1:${port}/v0/imports/check`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/zip' }, body: body as BodyInit });
+      return { status: r.status, body: (await r.json().catch(() => null)) as Record<string, any> | null };
+    };
+    const at = String(al.body?.['accessToken'] ?? '');
+    const good = await up(at, makeZip([{ name: 'Trauma/TRAUMA.docx', data: makeDocx() }, { name: '~$TRAUMA.docx', data: Buffer.from('lock') }]));
+    check('importer: a good package is accepted by the sandboxed check', good.status === 200 && good.body?.['accepted'] === true && good.body?.['sandbox']?.timedOut === false, JSON.stringify(good.body).slice(0, 200));
+    check('importer: the lock file is ignored and reported', Array.isArray(good.body?.['ignored']) && good.body['ignored'].length === 1);
+    const evil = await up(at, makeZip([{ name: '../escape.docx', data: makeDocx() }, { name: 'mail.eml', data: Buffer.from('x') }]));
+    const evilCodes = Array.isArray(evil.body?.['refusals']) ? evil.body['refusals'].map((r: { code: string }) => r.code).sort().join(',') : '';
+    check('importer: a hostile package is refused with plain reasons', evil.status === 200 && evil.body?.['accepted'] === false && evilCodes === 'EMAIL_FILE,PATH_ESCAPE', evilCodes);
+    check('importer: a clinician may not use it', (await up(String(cl.body?.['accessToken'] ?? ''), makeZip([{ name: 'a.docx', data: makeDocx() }]))).status === 403);
   } finally { child.kill('SIGTERM'); }
 }
 
