@@ -47,3 +47,7 @@
 ## Update 28 Nov 2026: Voroa capability check (S0-V)
 
 PostgreSQL 18.6; pgcrypto, pg_trgm and pgvector 0.8.7 install on the free database; role creation and row-level security work for an ordinary role. The only supplied login is a **superuser that bypasses row-level security**, so the application uses a separate limited login and the service refuses to start otherwise. The database is **reachable from the internet** (password and TLS only): acceptable for synthetic data only. Max 20 connections. Details in `docs/HOSTING_VOROA.md` section 1A.
+
+## Update 1 Dec 2026: test tier verified on Voroa
+
+The synthetic-data test tier runs on Voroa with the limited application login (`APP_DATABASE_URL`), PostgreSQL 18.6, Node 22, and the service's database check reporting ok. The service refuses the administrator (`postgres`) login by design. Voroa remains **test tier only**; production hosting (D5) is undecided and is governed by ADR-028 (draft). Setup, lessons and the working configuration are in `docs/HOSTING_VOROA.md` sections 2A and 2B.
