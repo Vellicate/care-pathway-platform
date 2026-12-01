@@ -7,6 +7,28 @@ export type DatabaseReason = 'database_unreachable' | 'database_user_too_privile
 export interface DatabaseHealth {
   readonly status: DatabaseStatus;
   readonly reason: DatabaseReason | null;
+  /**
+   * For logs only (never put in a public response): a short, non-secret code naming why a connection failed,
+   * for example ECONNREFUSED, ETIMEDOUT, ENOTFOUND, 28P01 (wrong password), 28000, or a TLS certificate code.
+   */
+  readonly cause?: string;
+}
+
+/** Reduce an error to a safe short code. Never includes messages, host names or credentials. */
+export function causeCode(e: unknown): string {
+  const pick = (x: unknown): string | null => {
+    if (x && typeof x === 'object') {
+      const c = (x as { code?: unknown }).code;
+      if (typeof c === 'string' && /^[A-Za-z0-9_]{2,40}$/.test(c)) return c;
+    }
+    return null;
+  };
+  const direct = pick(e);
+  if (direct) return direct;
+  const inner = (e as { errors?: unknown[] } | null)?.errors;
+  if (Array.isArray(inner)) for (const x of inner) { const c = pick(x); if (c) return c; }
+  const n = (e as { name?: unknown } | null)?.name;
+  return typeof n === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(n) ? n : 'unknown';
 }
 
 const TENANT_TABLES = ['tenant', 'app_user', 'audit_event'];
@@ -41,7 +63,7 @@ export async function checkDatabase(pool: Pool): Promise<DatabaseHealth> {
     );
     if (!rls.rows[0]?.ok) return { status: 'degraded', reason: 'row_level_security_not_forced' };
     return { status: 'ok', reason: null };
-  } catch {
-    return { status: 'degraded', reason: 'database_unreachable' };
+  } catch (e) {
+    return { status: 'degraded', reason: 'database_unreachable', cause: causeCode(e) };
   }
 }

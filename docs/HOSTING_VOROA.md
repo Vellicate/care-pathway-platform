@@ -58,7 +58,7 @@ From the repository folder, with Node 22 or newer installed:
 ```
 powershell -ExecutionPolicy Bypass -File .\scripts\voroa-db-setup.ps1
 ```
-(If Windows says scripts are disabled, the `-ExecutionPolicy Bypass` part above is what allows this one run.) It asks you to click **Copy new URL** in Voroa, reads the administrator address from the clipboard, creates the limited login with a random password, runs the migrations, checks that everything is safe, and puts the **application's** address on your clipboard, hidden. Paste it into the web service as `DATABASE_URL`. Run it again any time to rotate the application password (then update `DATABASE_URL` in Voroa and redeploy). **The script was not run on Windows PowerShell by its author; report any message that looks wrong.**
+(If Windows says scripts are disabled, the `-ExecutionPolicy Bypass` part above is what allows this one run.) It always refreshes the project's tools first (so out-of-date installs cannot break it) and checks the Node version. It asks you to click **Copy new URL** in Voroa, then to press Enter (**press Enter only; the prompt hides input, but never paste anything there**), reads the administrator address from the clipboard, creates the limited login with a random password, runs the migrations, checks that everything is safe, and puts the **application's** address on your clipboard, hidden. Paste it into the web service as `DATABASE_URL`. Run it again any time to rotate the application password (then update `DATABASE_URL` in Voroa and redeploy). **The script was tested under PowerShell 7 on Linux with a stand-in clipboard, not under Windows PowerShell 5.1; report any message that looks wrong.**
 
 ### C. Web service
 1. Dashboard, then **Connect GitHub**. When GitHub asks which repositories Voroa may read, choose **only `care-pathway-platform`**. This repository is private and Voroa builds your code, so keep its access narrow, and review it in GitHub, Settings, Applications.
@@ -104,3 +104,20 @@ Migrations are run by `scripts/voroa-db-setup.ps1` (section 2A) from an administ
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.
+
+## 4. If the build succeeds but the service does not start
+
+The service writes one line first, `starting`, which lists which settings exist (names only, never values), then either `listening` or `refusing to start` with the reason. Read it in the service's runtime logs. The build log alone does not show it.
+
+| What the log or `/readyz` shows | Meaning | Fix |
+|---|---|---|
+| `refusing to start: invalid configuration` and an issue text | A setting is missing or wrong (`APP_ENV`, `DATA_MODE`, `AI_PROVIDER`, or `DATABASE_URL` not a PostgreSQL address) | Correct the environment variable and redeploy |
+| `refusing to start: the database login is a superuser...` | `DATABASE_URL` holds the **administrator** (`postgres`) address | Run `scripts/voroa-db-setup.ps1` and paste the application address it leaves on the clipboard |
+| `database check ... "cause":"28P01"` (or `28000`) | The database login or password in `DATABASE_URL` is wrong or out of date (each run of the setup script rotates it) | Re-run the setup script and paste the new application address once |
+| `"cause":"ECONNREFUSED"`, `"ETIMEDOUT"` or `"ENOTFOUND"` | The service cannot reach the database address | Check the address was pasted whole; check the service is in the same Voroa workspace as the database; tell the project team |
+| `"cause"` is a certificate code (for example `SELF_SIGNED_CERT_IN_CHAIN`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, `ERR_TLS_CERT_ALTNAME_INVALID`) | The database's security certificate is not accepted from inside the platform | Send the code to the project team; do not turn encryption checks off |
+| no log line at all, and the platform's health check fails | The platform probes a path the service did not answer | The service now answers 200 on both `/` and `/healthz`; set the health check path to `/healthz` |
+| `hasPort: false` in the `starting` line | The platform did not supply `PORT` | Tell the project team; do not set it by hand without advice |
+| Voroa page "Starting your app... resting to save resources" | Free services can be put to sleep and woken by the first visit | Wait a few seconds and reload; check the Free plan hours |
+
+Node version: Voroa built with Node 20 even though the repository declares 22. The service was tested on both and runs on 20; select Node 22 in the service settings if the option exists (the setting name is not confirmed).

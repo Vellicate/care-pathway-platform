@@ -7,8 +7,24 @@ export type DataMode = 'synthetic' | 'real';
 
 export type { Pool, PoolClient } from 'pg';
 
+/**
+ * Make the encryption mode explicit. The database library already treats require, prefer and verify-ca as
+ * verify-full (full certificate and host name checking); stating it removes a warning and a future surprise.
+ */
+export function normalizeConnectionString(url: string): string {
+  try {
+    const u = new URL(url);
+    const mode = u.searchParams.get('sslmode');
+    if (mode === 'require' || mode === 'prefer' || mode === 'verify-ca') u.searchParams.set('sslmode', 'verify-full');
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 export function createPool(databaseUrl: string, max = 5): Pool {
-  const pool = new Pool({ connectionString: databaseUrl, max });
+  // A connection that cannot be made fails after 10 seconds instead of hanging.
+  const pool = new Pool({ connectionString: normalizeConnectionString(databaseUrl), max, connectionTimeoutMillis: 10_000 });
   // An idle connection dropped by the server must not crash the process.
   pool.on('error', () => undefined);
   return pool;

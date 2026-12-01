@@ -41,6 +41,7 @@ async function startsAndServes(extraEnv: Record<string, string> = {}, label = 'b
       try { res = await fetch(`http://127.0.0.1:${port}/readyz`); } catch { await new Promise((r) => setTimeout(r, 100)); }
     }
     check(`${label} starts and answers /readyz`, res?.status === 200);
+    if (res) { const root = await fetch(`http://127.0.0.1:${port}/`); check(`${label}: root path answers 200`, root.status === 200); }
     if (res) {
       const body = (await res.json()) as { dataMode?: string; banner?: string; database?: { status?: string } };
       if (extraEnv['DATABASE_URL']) check(`${label}: database reports ok`, body.database?.status === 'ok', JSON.stringify(body.database));

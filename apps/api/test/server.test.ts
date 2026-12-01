@@ -39,6 +39,12 @@ describe('api shell', () => {
     expect(r.headers.get('referrer-policy')).toBe('no-referrer');
   });
 
+  it('answers 200 on the root path too, because some platforms probe it by default', async () => {
+    const r = await fetch(`${base}/`);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ status: 'ok' });
+  });
+
   it('returns 404 for unknown routes and 405 for other methods', async () => {
     expect((await fetch(`${base}/patients`)).status).toBe(404);
     expect((await fetch(`${base}/healthz`, { method: 'POST' })).status).toBe(405);

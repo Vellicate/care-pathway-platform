@@ -8,6 +8,16 @@ function log(level: 'info' | 'error', message: string, extra: Record<string, str
   process.stdout.write(JSON.stringify({ level, message, ...extra }) + '\n');
 }
 
+// First line of output, before anything can fail: which settings exist (names only, never values).
+log('info', 'starting', {
+  node: process.version,
+  hasAppEnv: process.env['APP_ENV'] !== undefined,
+  hasDataMode: process.env['DATA_MODE'] !== undefined,
+  hasAiProvider: process.env['AI_PROVIDER'] !== undefined,
+  hasDatabaseUrl: Boolean(process.env['DATABASE_URL']),
+  hasPort: process.env['PORT'] !== undefined,
+});
+
 let config;
 try {
   config = loadConfig(process.env);
@@ -29,6 +39,7 @@ if (config.databaseConfigured && databaseUrl) {
     if (cached && Date.now() - cached.at < 10_000) return cached.value;
     const value = await checkDatabase(pool);
     cached = { at: Date.now(), value };
+    if (value.status !== 'ok') log('error', 'database check', { status: value.status, reason: value.reason ?? 'none', cause: value.cause ?? 'none' });
     return value;
   };
   const first = await checkDatabase(pool);
@@ -38,7 +49,7 @@ if (config.databaseConfigured && databaseUrl) {
     await pool.end().catch(() => undefined);
     process.exit(1);
   }
-  log(first.status === 'ok' ? 'info' : 'error', 'database check', { status: first.status, reason: first.reason ?? 'none' });
+  log(first.status === 'ok' ? 'info' : 'error', 'database check', { status: first.status, reason: first.reason ?? 'none', cause: first.cause ?? 'none' });
 }
 
 const audit = new InMemoryAuditLog();
