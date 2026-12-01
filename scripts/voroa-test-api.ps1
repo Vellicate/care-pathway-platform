@@ -57,7 +57,8 @@ Check "no token is refused" ((Call "GET" "/v0/me" $null $null $false).Status -eq
 Check "author cannot read the audit log" ((Call "GET" "/v0/audit" $tokU $null $false).Status -eq 403) ""
 $au = Call "GET" "/v0/audit?limit=50" $tokA $null $false
 Check "administrator can read the audit log, and the chain is intact" ($au.Status -eq 200 -and $au.Json.chainOk -eq $true) "status $($au.Status)"
-Check "the author's refusal was recorded" (($au.Json.events | Where-Object { $_.action -eq "policy.denied" -and $_.actorId -eq $author }).Count -ge 1) ""
+# @(...) matters: Windows PowerShell 5.1 gives no Count for a single matching object, so wrap the matches in an array first.
+Check "the author's refusal was recorded" (@($au.Json.events | Where-Object { $_.action -eq "policy.denied" -and $_.actorId -eq $author }).Count -ge 1) ""
 
 $g1 = Call "POST" "/v0/admin/roles" $tokA @{ userId = $author; role = "specialty_reviewer" } $false
 Check "granting a role needs a fresh step-up (refused first)" ($g1.Status -eq 403) "status $($g1.Status)"
