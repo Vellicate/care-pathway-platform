@@ -101,6 +101,37 @@ curl -i https://<name>.onvoroa.com/readyz      # 200, dataMode "synthetic", bann
 ### F. Database migrations
 Migrations are run by `scripts/voroa-db-setup.ps1` (section 2A) from an administrator's computer, because Voroa's "one-off jobs" feature is not available yet and the database accepts connections from the internet. The service itself never migrates and never holds administrator rights.
 
+## 2B. Verified working configuration (1 December 2026)
+
+The synthetic-data test tier runs on Voroa (Mumbai) with these settings, confirmed by the service's own log:
+
+| Setting | Value |
+|---|---|
+| `APP_ENV`, `DATA_MODE`, `AI_PROVIDER` | `test`, `synthetic`, `none` |
+| `APP_DATABASE_URL` | the limited login's address from `scripts/voroa-db-setup.ps1` (user `care_app_login`) |
+| `DATABASE_URL` | left over from the first attempt (the administrator address, now out of date); ignored by the service. **Delete it** |
+| Node | 22 |
+| Port | 3000, supplied by Voroa |
+| Health | `/healthz` and `/` answer 200; `/readyz` shows `"database":{"status":"ok"}` |
+
+Expected log lines: `starting` with `"hasAppDatabaseUrl":true`; `database address as saved` with `"variable":"APP_DATABASE_URL"` and `"user":"care_app_login"`; `database check` with `"status":"ok"`; then `listening`.
+
+### Lessons from the first deployment (each cost hours; keep them)
+
+1. **An environment change only takes effect after a new deploy.** The log's `starting` line shows which settings exist; check it before assuming a paste worked.
+2. **`28P01` means the database rejected the login or password**, not that it is unreachable. The `database_unreachable` label in `/readyz` covers it; the log's `cause` field names the real reason.
+3. **The `postgres` login is a superuser that bypasses row-level security.** The service refuses to start with it, by design. The first attempts failed because the administrator address (with an out-of-date password) was still the one saved.
+4. **Use the name `APP_DATABASE_URL`, not `DATABASE_URL`.** The service prefers it, and a platform that fills `DATABASE_URL` in by itself cannot override it.
+5. **Never paste anything at the setup script's "press Enter" prompt, and never paste addresses or passwords into chat.** The administrator password was exposed twice during setup and had to be reset each time.
+6. **Free-tier behaviour seen:** the service goes to sleep when idle ("Starting your app... resting to save resources") and wakes on the first visit; the database is reachable from the internet; a restart loop uses free hours.
+7. **The database login is not needed again after the paste.** Each run of the setup script rotates the application password, so run it only when you will update `APP_DATABASE_URL` straight afterwards.
+
+### Tidy-up after a working deploy
+- Delete the old `DATABASE_URL` entry from the service.
+- Make sure `DIAGNOSTICS` is not set (it makes the public `/readyz` show more).
+- Clear the Windows clipboard history (Windows key + V) and PowerShell's saved history.
+- Whether resetting the database administrator password in Voroa also removes the limited login is **not yet known**. Do not reset it while the test tier is in use; if you must, run the setup script again afterwards and update `APP_DATABASE_URL`.
+
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.
