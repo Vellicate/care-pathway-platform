@@ -109,7 +109,71 @@ const ledgerRead = `
 GRANT SELECT ON cp.schema_migrations TO care_app;
 `;
 
+const directoryAndSessions = `
+-- Roles per user, sessions and session tokens. All tenant-scoped, with forced row-level security.
+-- Foreign keys include the tenant: PostgreSQL checks foreign keys without applying row-level security, so a plain
+-- reference to a user id would let a row in one tenant point at a user of another tenant.
+ALTER TABLE cp.app_user ADD CONSTRAINT app_user_tenant_id_key UNIQUE (tenant_id, id);
+
+CREATE TABLE cp.role_assignment (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  user_id uuid NOT NULL,
+  role text NOT NULL CHECK (role IN ('clinician','nurse','author','clinical_owner','second_reviewer','independent_safety_reviewer','specialty_reviewer','administrator','support')),
+  granted_by uuid,
+  granted_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz,
+  UNIQUE (tenant_id, user_id, role),
+  FOREIGN KEY (tenant_id, user_id) REFERENCES cp.app_user (tenant_id, id),
+  FOREIGN KEY (tenant_id, granted_by) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE INDEX role_assignment_user_idx ON cp.role_assignment (tenant_id, user_id);
+
+CREATE TABLE cp.session (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  user_id uuid NOT NULL,
+  device_id text NOT NULL,
+  session_class text NOT NULL CHECK (session_class IN ('standard','privileged')),
+  auth_assurance text NOT NULL CHECK (auth_assurance IN ('none','basic','strong')),
+  device_trusted boolean NOT NULL DEFAULT false,
+  step_up_at timestamptz,
+  created_at timestamptz NOT NULL,
+  last_activity_at timestamptz NOT NULL,
+  absolute_expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  revoked_reason text,
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, user_id) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE INDEX session_user_idx ON cp.session (tenant_id, user_id);
+
+-- Only SHA-256 hashes of tokens are stored, never the tokens themselves.
+CREATE TABLE cp.session_token (
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  hash text NOT NULL CHECK (length(hash) = 64),
+  session_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('access','refresh')),
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  PRIMARY KEY (tenant_id, hash),
+  FOREIGN KEY (tenant_id, session_id) REFERENCES cp.session (tenant_id, id)
+);
+CREATE INDEX session_token_session_idx ON cp.session_token (tenant_id, session_id);
+
+ALTER TABLE cp.role_assignment ENABLE ROW LEVEL SECURITY;  ALTER TABLE cp.role_assignment FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.session ENABLE ROW LEVEL SECURITY;          ALTER TABLE cp.session FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.session_token ENABLE ROW LEVEL SECURITY;    ALTER TABLE cp.session_token FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cp.role_assignment USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.session         USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.session_token   USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+
+REVOKE ALL ON cp.role_assignment, cp.session, cp.session_token FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON cp.role_assignment, cp.session, cp.session_token TO care_app;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: '0001', name: 'foundation', sql: foundation },
   { version: '0002', name: 'ledger_read', sql: ledgerRead },
+  { version: '0003', name: 'directory_and_sessions', sql: directoryAndSessions },
 ];

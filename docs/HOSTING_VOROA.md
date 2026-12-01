@@ -101,6 +101,61 @@ curl -i https://<name>.onvoroa.com/readyz      # 200, dataMode "synthetic", bann
 ### F. Database migrations
 Migrations are run by `scripts/voroa-db-setup.ps1` (section 2A) from an administrator's computer, because Voroa's "one-off jobs" feature is not available yet and the database accepts connections from the internet. The service itself never migrates and never holds administrator rights.
 
+## 2B. Verified working configuration (1 December 2026)
+
+The synthetic-data test tier runs on Voroa (Mumbai) with these settings, confirmed by the service's own log:
+
+| Setting | Value |
+|---|---|
+| `APP_ENV`, `DATA_MODE`, `AI_PROVIDER` | `test`, `synthetic`, `none` |
+| `APP_DATABASE_URL` | the limited login's address from `scripts/voroa-db-setup.ps1` (user `care_app_login`) |
+| `DATABASE_URL` | left over from the first attempt (the administrator address, now out of date); ignored by the service. **Delete it** |
+| Node | 22 |
+| Port | 3000, supplied by Voroa |
+| Health | `/healthz` and `/` answer 200; `/readyz` shows `"database":{"status":"ok"}` |
+
+Expected log lines: `starting` with `"hasAppDatabaseUrl":true`; `database address as saved` with `"variable":"APP_DATABASE_URL"` and `"user":"care_app_login"`; `database check` with `"status":"ok"`; then `listening`.
+
+### Lessons from the first deployment (each cost hours; keep them)
+
+1. **An environment change only takes effect after a new deploy.** The log's `starting` line shows which settings exist; check it before assuming a paste worked.
+2. **`28P01` means the database rejected the login or password**, not that it is unreachable. The `database_unreachable` label in `/readyz` covers it; the log's `cause` field names the real reason.
+3. **The `postgres` login is a superuser that bypasses row-level security.** The service refuses to start with it, by design. The first attempts failed because the administrator address (with an out-of-date password) was still the one saved.
+4. **Use the name `APP_DATABASE_URL`, not `DATABASE_URL`.** The service prefers it, and a platform that fills `DATABASE_URL` in by itself cannot override it.
+5. **Never paste anything at the setup script's "press Enter" prompt, and never paste addresses or passwords into chat.** The administrator password was exposed twice during setup and had to be reset each time.
+6. **Free-tier behaviour seen:** the service goes to sleep when idle ("Starting your app... resting to save resources") and wakes on the first visit; the database is reachable from the internet; a restart loop uses free hours.
+7. **The database login is not needed again after the paste.** Each run of the setup script rotates the application password, so run it only when you will update `APP_DATABASE_URL` straight afterwards.
+
+### Tidy-up after a working deploy
+- Delete the old `DATABASE_URL` entry from the service.
+- Make sure `DIAGNOSTICS` is not set (it makes the public `/readyz` show more).
+- Clear the Windows clipboard history (Windows key + V) and PowerShell's saved history.
+- Whether resetting the database administrator password in Voroa also removes the limited login is **not yet known**. Do not reset it while the test tier is in use; if you must, run the setup script again afterwards and update `APP_DATABASE_URL`.
+
+## 2C. The protected API on the test tier (synthetic users only)
+
+The service now has protected routes under `/v0/`, backed by PostgreSQL sessions, roles and a tamper-evident audit log, all inside each tenant's row-level security:
+
+| Route | Who | Notes |
+|---|---|---|
+| `POST /v0/test/login` | test only | Signs in a **synthetic** user. Needs the header `X-Test-Login-Secret`. Exists only when `TEST_LOGIN_SECRET` is set. **No real authentication happens.** Ten wrong secrets a minute make the route answer 429 |
+| `POST /v0/test/step-up` | test only | Marks a fresh strong authentication. **No real passkey is checked** |
+| `GET /v0/me` | any signed-in user | Identity, roles, assurance |
+| `GET /v0/audit` | administrator | Recent audit events (identifiers only) and whether the tenant's hash chain is intact |
+| `POST /v0/admin/roles` | administrator, fresh step-up | Grants a role; refuses self-grants and users of other tenants |
+
+Every access decision, allowed or denied, is written to the tenant's audit log.
+
+**Hazard H-TESTLOGIN:** the test login is a scaffold that must not exist outside synthetic test environments. The configuration refuses `TEST_LOGIN_SECRET` in production or with real data, the secret must be at least 24 characters, and tests prove the routes are absent without it. Remove `TEST_LOGIN_SECRET` from Voroa whenever you are not testing: the service is reachable from the internet.
+
+Setting it up:
+1. Make a random secret and keep it in the company password manager. This puts one on your clipboard without showing it:
+   `$b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); Set-Clipboard (($b | ForEach-Object { $_.ToString('x2') }) -join '')`
+2. In Voroa add the variable `TEST_LOGIN_SECRET` and paste it. Save.
+3. Run `scripts/voroa-db-setup.ps1` (it applies the new migration and adds two synthetic tenants and six synthetic users), paste the new address into `APP_DATABASE_URL` (the script rotates the password), and redeploy.
+4. The log should say `protected routes enabled` with `"testLogin":true`.
+5. Run `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-api.ps1`, enter the service address and the secret (hidden). It runs 16 checks and prints `ALL CHECKS PASSED`.
+
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.
@@ -123,3 +178,6 @@ The service writes one line first, `starting`, which lists which settings exist 
 Node version: Voroa built with Node 20 even though the repository declares 22. The service was tested on both and runs on 20; select Node 22 in the service settings if the option exists (the setting name is not confirmed).
 
 The service's `database address as saved` log line includes `"variable"` (which variable it used) and `"user"` (it must be `care_app_login`). If `user` is `postgres`, the administrator address is being supplied: set `APP_DATABASE_URL` (it wins over `DATABASE_URL`) and delete any `DATABASE_URL`.
+
+### Diagnostics switch (test tier only)
+Setting the environment variable `DIAGNOSTICS=true` makes `/readyz` also show a `diagnostics` block: the cause code of a database failure and a safe description of the saved address (which variable, user, host, port, database, password length, a short password fingerprint, stray-space and quote flags, and which database variables exist). It never contains the password. The service refuses to start with `DIAGNOSTICS=true` unless the data is synthetic. Switch it **off** (delete the variable) when you are done: `/readyz` is public.

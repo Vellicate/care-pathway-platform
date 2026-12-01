@@ -28,6 +28,8 @@ export interface SessionRecord {
   readonly deviceId: string;
   readonly sessionClass: SessionClass;
   readonly authAssurance: Assurance;
+  /** Whether the device is a registered, trusted device. Device registration is not built yet; the test login sets it. */
+  readonly deviceTrusted: boolean;
   readonly stepUpAt: string | null;
   readonly createdAt: string;
   readonly lastActivityAt: string;
@@ -37,6 +39,7 @@ export interface SessionRecord {
 }
 
 export interface TokenRecord {
+  readonly tenantId: string;
   readonly hash: string;
   readonly sessionId: string;
   readonly expiresAt: string;
@@ -51,28 +54,33 @@ export interface SessionClaims {
   readonly deviceId: string;
   readonly sessionClass: SessionClass;
   readonly authAssurance: Assurance;
+  readonly deviceTrusted: boolean;
   readonly stepUpAt: string | undefined;
 }
 
 export interface IssuedTokens {
+  readonly tenantId: string;
   readonly sessionId: string;
   readonly accessToken: string;
   readonly refreshToken: string;
   readonly accessExpiresAt: string;
 }
 
-/** Persistence port. The first implementation is in memory; a PostgreSQL store follows with the adapter. */
+/**
+ * Persistence port. Every lookup names the tenant, because the database isolates tenants by row-level security
+ * and cannot find a row without its tenant. The first implementation is in memory; PostgreSQL has its own.
+ */
 export interface SessionStore {
   putSession(s: SessionRecord): Promise<void>;
-  getSession(id: string): Promise<SessionRecord | null>;
-  updateSession(id: string, patch: Partial<Omit<SessionRecord, 'id'>>): Promise<void>;
+  getSession(tenantId: string, id: string): Promise<SessionRecord | null>;
+  updateSession(tenantId: string, id: string, patch: Partial<Omit<SessionRecord, 'id' | 'tenantId'>>): Promise<void>;
   putAccess(t: TokenRecord): Promise<void>;
-  getAccess(hash: string): Promise<TokenRecord | null>;
+  getAccess(tenantId: string, hash: string): Promise<TokenRecord | null>;
   putRefresh(t: TokenRecord): Promise<void>;
-  getRefresh(hash: string): Promise<TokenRecord | null>;
+  getRefresh(tenantId: string, hash: string): Promise<TokenRecord | null>;
   /** Atomic compare-and-set: marks the refresh token used only if it is not already used. Returns whether it won. */
-  markRefreshUsed(hash: string, at: string): Promise<boolean>;
-  listSessionsForUser(userId: string): Promise<SessionRecord[]>;
+  markRefreshUsed(tenantId: string, hash: string, at: string): Promise<boolean>;
+  listSessionsForUser(tenantId: string, userId: string): Promise<SessionRecord[]>;
 }
 
 export class SessionError extends Error {
@@ -80,4 +88,14 @@ export class SessionError extends Error {
     super(message);
     this.name = 'SessionError';
   }
+}
+
+const TENANT_PREFIX = /^[A-Za-z0-9-]{1,64}$/;
+
+/** A token is "<tenantId>.<random>". The tenant id is not secret; it only says where to look. */
+export function tenantOfToken(token: string): string | null {
+  const i = token.indexOf('.');
+  if (i <= 0) return null;
+  const t = token.slice(0, i);
+  return TENANT_PREFIX.test(t) ? t : null;
 }

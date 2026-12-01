@@ -20,6 +20,10 @@ export interface AppConfig {
   readonly aiProvider: AiProvider;
   readonly databaseConfigured: boolean;
   readonly realDataGateRef: string | null;
+  /** Test-tier aid: /readyz also shows the cause of a database failure and a safe description of the saved address. Synthetic data only. */
+  readonly diagnostics: boolean;
+  /** Test tier only: a shared-secret login for synthetic users exists. The secret itself is never kept in the config object. */
+  readonly testLoginEnabled: boolean;
   /** Shown on every screen and report while data is synthetic (ENV-01). */
   readonly banner: string | null;
 }
@@ -64,6 +68,12 @@ export function loadConfig(env: Env): AppConfig {
     if (v !== undefined && v !== '' && !/^postgres(ql)?:\/\//.test(v.trim())) issues.push(`${name} must be a PostgreSQL connection string.`);
   }
 
+  const rawDiag = env['DIAGNOSTICS'];
+  if (rawDiag !== undefined && rawDiag !== '' && rawDiag !== 'true' && rawDiag !== 'false') issues.push('DIAGNOSTICS must be "true" or "false".');
+
+  const testSecret = env['TEST_LOGIN_SECRET'];
+  if (testSecret !== undefined && testSecret !== '' && testSecret.length < 24) issues.push('TEST_LOGIN_SECRET must be at least 24 characters.');
+
   const gate = env['REAL_DATA_GATE_REF']?.trim() || null;
   if (gate !== null && !GATE_REF.test(gate)) issues.push('REAL_DATA_GATE_REF must look like an approval reference (6 to 64 identifier characters).');
 
@@ -76,6 +86,8 @@ export function loadConfig(env: Env): AppConfig {
     }
     if (e === 'production' && mode === 'synthetic') issues.push('Production must not run in synthetic mode; use staging for synthetic data.');
     if (rawAi === 'free_tier' && mode !== 'synthetic') issues.push('A free-tier AI provider is allowed only with synthetic data.');
+    if (rawDiag === 'true' && mode !== 'synthetic') issues.push('DIAGNOSTICS is allowed only with synthetic data.');
+    if (testSecret && (e === 'production' || mode !== 'synthetic')) issues.push('TEST_LOGIN_SECRET (the test login) must never exist in production or with real data.');
   }
 
   if (issues.length > 0) throw new ConfigError(issues);
@@ -89,6 +101,8 @@ export function loadConfig(env: Env): AppConfig {
     aiProvider: rawAi as AiProvider,
     databaseConfigured: Boolean(dbUrl),
     realDataGateRef: gate,
+    diagnostics: rawDiag === 'true',
+    testLoginEnabled: Boolean(testSecret),
     banner: mode === 'synthetic' ? SYNTHETIC_BANNER : null,
   });
 }

@@ -47,6 +47,7 @@ try {
   $env:ADMIN_DATABASE_URL = $admin
   $env:APP_DB_PASSWORD = $appPassword
   $env:APP_DB_LOGIN = $login
+  $env:SEED_SYNTHETIC = "true"   # test tier only: adds obviously synthetic tenants and users
   try {
     npm run --silent db:setup
     if ($LASTEXITCODE -ne 0) { throw "The setup reported a problem (see the lines above). Nothing has been copied to your clipboard." }
@@ -65,7 +66,7 @@ try {
     Write-Host "Application password fingerprint: $fp  (the service log shows the same code if the paste worked)" -ForegroundColor Green
     Write-Host "The administrator password is not needed again. Do not save either address anywhere else." -ForegroundColor Green
   } finally {
-    Remove-Item Env:ADMIN_DATABASE_URL, Env:APP_DB_PASSWORD, Env:APP_DB_LOGIN -ErrorAction SilentlyContinue
+    Remove-Item Env:ADMIN_DATABASE_URL, Env:APP_DB_PASSWORD, Env:APP_DB_LOGIN, Env:SEED_SYNTHETIC -ErrorAction SilentlyContinue
     $admin = $null; $appPassword = $null; $appUrl = $null
   }
 } finally {

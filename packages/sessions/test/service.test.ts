@@ -17,7 +17,7 @@ describe('tokens', () => {
     const { svc, store } = setup();
     const t = await svc.create(input);
     expect(t.accessToken.length).toBeGreaterThanOrEqual(40);
-    expect(await store.getAccess(t.accessToken)).toBeNull(); // the raw token is not a key anywhere
+    expect(await store.getAccess('t1', t.accessToken)).toBeNull(); // the raw token is not a key anywhere
     expect((await svc.authenticate(t.accessToken)).userId).toBe('u1');
   });
   it('rejects unknown tokens', async () => {
@@ -29,6 +29,25 @@ describe('tokens', () => {
     const t = await svc.create(input);
     clock.advance(10 * 60 + 1);
     expect(await code(svc.authenticate(t.accessToken))).toBe('EXPIRED');
+  });
+});
+
+describe('tenant in the token', () => {
+  it('puts the tenant first in every token, and refuses malformed or foreign tokens', async () => {
+    const { svc } = setup();
+    const t = await svc.create(input);
+    expect(t.accessToken.startsWith('t1.')).toBe(true);
+    expect(t.refreshToken.startsWith('t1.')).toBe(true);
+    expect(await code(svc.authenticate('no-dot-token'))).toBe('INVALID_TOKEN');
+    expect(await code(svc.authenticate('t2.' + t.accessToken.split('.')[1]))).toBe('INVALID_TOKEN'); // another tenant's prefix finds nothing
+    expect(await code(svc.refresh('', 'dev-1'))).toBe('INVALID_TOKEN');
+  });
+  it('records whether the device is trusted and passes it to the claims', async () => {
+    const { svc } = setup();
+    const a = await svc.create(input);
+    const b = await svc.create({ ...input, deviceTrusted: true });
+    expect((await svc.authenticate(a.accessToken)).deviceTrusted).toBe(false);
+    expect((await svc.authenticate(b.accessToken)).deviceTrusted).toBe(true);
   });
 });
 
@@ -97,9 +116,9 @@ describe('logout and revocation', () => {
     const { svc } = setup();
     const a = await svc.create(input);
     const b = await svc.create({ ...input, deviceId: 'dev-2' });
-    await svc.revoke(a.sessionId);
+    await svc.revoke('t1', a.sessionId);
     expect(await code(svc.authenticate(a.accessToken))).toBe('REVOKED');
-    expect(await svc.revokeAllForUser('u1')).toBe(1);
+    expect(await svc.revokeAllForUser('t1', 'u1')).toBe(1);
     expect(await code(svc.authenticate(b.accessToken))).toBe('REVOKED');
   });
 });
@@ -108,12 +127,12 @@ describe('step-up and the policy engine', () => {
   const resource = { type: 'package_version', tenantId: 't1', id: 'pv1', uploaderId: 'u-author', clinicalOwnerId: 'u-owner' };
   it('allows a privileged action only after a fresh step-up, and not once it goes stale', async () => {
     const { svc, clock } = setup();
-    const t = await svc.create({ userId: 'u-owner', tenantId: 't1', deviceId: 'dev-1', sessionClass: 'privileged', authAssurance: 'basic' });
-    const dir = { roles: ['clinical_owner'] as const, deviceTrusted: true, synthetic: true };
+    const t = await svc.create({ userId: 'u-owner', tenantId: 't1', deviceId: 'dev-1', sessionClass: 'privileged', authAssurance: 'basic', deviceTrusted: true });
+    const dir = { roles: ['clinical_owner'] as const, synthetic: true };
     const ask = async () => decide(subjectFromSession(await svc.authenticate(t.accessToken), dir), 'package.release', resource, { now: clock.now().toISOString(), dataMode: 'synthetic' }).effect;
 
     expect(await ask()).toBe('deny'); // basic assurance, no step-up
-    await svc.stepUp(t.sessionId, { method: 'passkey', verifiedAt: clock.now().toISOString() });
+    await svc.stepUp('t1', t.sessionId, { method: 'passkey', verifiedAt: clock.now().toISOString() });
     expect(await ask()).toBe('allow');
     clock.advance(4 * 60 + 30); // still inside the 5 minute step-up window and the 5 minute access lifetime
     expect(await ask()).toBe('allow');
@@ -123,8 +142,8 @@ describe('step-up and the policy engine', () => {
   it('rejects a stale or future-dated step-up proof', async () => {
     const { svc, clock } = setup();
     const t = await svc.create(input);
-    expect(await code(svc.stepUp(t.sessionId, { method: 'passkey', verifiedAt: '2026-11-23T09:00:00.000Z' }))).toBe('BAD_PROOF');
-    expect(await code(svc.stepUp(t.sessionId, { method: 'totp', verifiedAt: '2026-11-23T11:00:00.000Z' }))).toBe('BAD_PROOF');
+    expect(await code(svc.stepUp('t1', t.sessionId, { method: 'passkey', verifiedAt: '2026-11-23T09:00:00.000Z' }))).toBe('BAD_PROOF');
+    expect(await code(svc.stepUp('t1', t.sessionId, { method: 'totp', verifiedAt: '2026-11-23T11:00:00.000Z' }))).toBe('BAD_PROOF');
     expect(clock.now()).toBeTruthy();
   });
 });
