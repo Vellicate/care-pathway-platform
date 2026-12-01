@@ -1,6 +1,6 @@
 import { InMemoryAuditLog } from '@care-pathway/audit';
 import { ConfigError, loadConfig } from '@care-pathway/config';
-import { checkDatabase, createPool, type DatabaseHealth } from '@care-pathway/adapters-postgres';
+import { checkDatabase, createPool, describeConnectionString, type DatabaseHealth } from '@care-pathway/adapters-postgres';
 import { createApp, type DatabaseProbe } from './server.js';
 
 function log(level: 'info' | 'error', message: string, extra: Record<string, string | number | boolean> = {}): void {
@@ -17,6 +17,15 @@ log('info', 'starting', {
   hasDatabaseUrl: Boolean(process.env['DATABASE_URL']),
   hasPort: process.env['PORT'] !== undefined,
 });
+
+// Safe description of the database address (never the password): who, where, how, and a short fingerprint.
+if (process.env['DATABASE_URL']) {
+  const i = describeConnectionString(process.env['DATABASE_URL']);
+  log('info', 'database address as saved', {
+    valid: i.valid, user: i.user, host: i.host, port: i.port, database: i.database, sslMode: i.sslMode,
+    passwordLength: i.passwordLength, passwordFingerprint: i.passwordFingerprint, hasOuterWhitespace: i.hasOuterWhitespace, hasQuotes: i.hasQuotes,
+  });
+}
 
 let config;
 try {
