@@ -60,7 +60,8 @@ try {
     $fp = (($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($appPassword)) | ForEach-Object { $_.ToString("x2") }) -join "").Substring(0, 6)
     Write-Host ""
     Write-Host "DONE. The APPLICATION's database address is now on your clipboard (hidden)." -ForegroundColor Green
-    Write-Host "Next: in Voroa, open the web service, Environment, add DATABASE_URL, press Ctrl+V to paste, and save." -ForegroundColor Green
+    Write-Host "Next: in Voroa, open the web service, Environment, add a variable named APP_DATABASE_URL, press Ctrl+V to paste, and save." -ForegroundColor Green
+    Write-Host "(Use the name APP_DATABASE_URL, not DATABASE_URL: the platform may fill DATABASE_URL in by itself.)" -ForegroundColor Green
     Write-Host "Application password fingerprint: $fp  (the service log shows the same code if the paste worked)" -ForegroundColor Green
     Write-Host "The administrator password is not needed again. Do not save either address anywhere else." -ForegroundColor Green
   } finally {

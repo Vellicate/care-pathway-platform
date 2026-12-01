@@ -58,7 +58,7 @@ From the repository folder, with Node 22 or newer installed:
 ```
 powershell -ExecutionPolicy Bypass -File .\scripts\voroa-db-setup.ps1
 ```
-(If Windows says scripts are disabled, the `-ExecutionPolicy Bypass` part above is what allows this one run.) It always refreshes the project's tools first (so out-of-date installs cannot break it) and checks the Node version. It asks you to click **Copy new URL** in Voroa, then to press Enter (**press Enter only; the prompt hides input, but never paste anything there**), reads the administrator address from the clipboard, creates the limited login with a random password, runs the migrations, checks that everything is safe, and puts the **application's** address on your clipboard, hidden. Paste it into the web service as `DATABASE_URL`. Run it again any time to rotate the application password (then update `DATABASE_URL` in Voroa and redeploy). **The script was tested under PowerShell 7 on Linux with a stand-in clipboard, not under Windows PowerShell 5.1; report any message that looks wrong.**
+(If Windows says scripts are disabled, the `-ExecutionPolicy Bypass` part above is what allows this one run.) It always refreshes the project's tools first (so out-of-date installs cannot break it) and checks the Node version. It asks you to click **Copy new URL** in Voroa, then to press Enter (**press Enter only; the prompt hides input, but never paste anything there**), reads the administrator address from the clipboard, creates the limited login with a random password, runs the migrations, checks that everything is safe, and puts the **application's** address on your clipboard, hidden. Paste it into the web service as `APP_DATABASE_URL`. Run it again any time to rotate the application password (then update `DATABASE_URL` in Voroa and redeploy). **The script was tested under PowerShell 7 on Linux with a stand-in clipboard, not under Windows PowerShell 5.1; report any message that looks wrong.**
 
 ### C. Web service
 1. Dashboard, then **Connect GitHub**. When GitHub asks which repositories Voroa may read, choose **only `care-pathway-platform`**. This repository is private and Voroa builds your code, so keep its access narrow, and review it in GitHub, Settings, Applications.
@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\voroa-db-setup.ps1
 | `APP_ENV` | `test` |
 | `DATA_MODE` | `synthetic` |
 | `AI_PROVIDER` | `none` |
-| `DATABASE_URL` | the **application login's** address from the setup script in section 2A (never the `postgres` address) |
+| `APP_DATABASE_URL` | the **application login's** address from the setup script in section 2A (never the `postgres` address). Use this name, not `DATABASE_URL`: the platform may fill `DATABASE_URL` in by itself with the administrator address, and the service prefers `APP_DATABASE_URL` when both exist |
 
    Do **not** set `PORT`; Voroa provides it and the service reads it. Do **not** set `REAL_DATA_GATE_REF`.
 6. Health check path: `/healthz`.
@@ -121,3 +121,5 @@ The service writes one line first, `starting`, which lists which settings exist 
 | Voroa page "Starting your app... resting to save resources" | Free services can be put to sleep and woken by the first visit | Wait a few seconds and reload; check the Free plan hours |
 
 Node version: Voroa built with Node 20 even though the repository declares 22. The service was tested on both and runs on 20; select Node 22 in the service settings if the option exists (the setting name is not confirmed).
+
+The service's `database address as saved` log line includes `"variable"` (which variable it used) and `"user"` (it must be `care_app_login`). If `user` is `postgres`, the administrator address is being supplied: set `APP_DATABASE_URL` (it wins over `DATABASE_URL`) and delete any `DATABASE_URL`.
