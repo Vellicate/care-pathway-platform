@@ -1,7 +1,8 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AppConfig } from '@care-pathway/config';
-import { ROLES, decide, type Action, type Resource, type Role, type Subject } from '@care-pathway/policy';
+import { RecordError, assertSyntheticLabel, deriveView, validatePayload, verifyHistory, type EventRequest } from '@care-pathway/clinical-record';
+import { DEFAULT_POLICY_CONFIG, ROLES, decide, type Action, type PolicyConfig, type Resource, type Role, type Subject } from '@care-pathway/policy';
 import { SessionError, subjectFromSession, type SessionClaims } from '@care-pathway/sessions';
 import { HttpError, bearerToken, readJsonObject, sendJson } from './http.js';
 import type { ApiServices } from './services.js';
@@ -20,7 +21,11 @@ function tooManyFailures(now: number): boolean {
   return failures.length >= 10;
 }
 
-interface Ctx { req: IncomingMessage; res: ServerResponse; config: AppConfig; services: ApiServices; correlationId: string }
+// TEST SCAFFOLD, not the scope-of-practice matrix (decision D7, which the clinical owner has not supplied).
+// It exists only when TEST_CLINICAL_SCOPE is on, which the configuration refuses in production or with real data.
+const TEST_POLICY: PolicyConfig = { stepUpWindowMinutes: 5, clinicalScope: { 'record.read': ['clinician', 'nurse'], 'record.write': ['clinician'] } };
+
+interface Ctx { req: IncomingMessage; res: ServerResponse; config: AppConfig; services: ApiServices; correlationId: string; policy: PolicyConfig }
 interface Authed { claims: SessionClaims; subject: Subject; roles: Role[] }
 
 async function authenticate(ctx: Ctx): Promise<Authed> {
@@ -41,7 +46,7 @@ async function authenticate(ctx: Ctx): Promise<Authed> {
 
 /** Decide, then perform the audit obligations the policy attaches (every decision is audited, allow or deny). */
 async function authorize(ctx: Ctx, a: Authed, action: Action, resource: Resource): Promise<{ allowed: boolean; reasons: readonly string[] }> {
-  const d = decide(a.subject, action, resource, { now: new Date().toISOString(), dataMode: ctx.config.dataMode });
+  const d = decide(a.subject, action, resource, { now: new Date().toISOString(), dataMode: ctx.config.dataMode }, ctx.policy);
   for (const o of d.obligations) {
     if (o.kind !== 'audit') continue;
     await ctx.services.audit.append(a.claims.tenantId, {
@@ -56,7 +61,7 @@ const reply = (ctx: Ctx, status: number, body: unknown) => sendJson(ctx.res, sta
 
 /** Routes under /v0. The test-only routes exist only when a test-login secret is configured (synthetic environments). */
 export async function handleV0(req: IncomingMessage, res: ServerResponse, config: AppConfig, services: ApiServices, correlationId: string): Promise<void> {
-  const ctx: Ctx = { req, res, config, services, correlationId };
+  const ctx: Ctx = { req, res, config, services, correlationId, policy: config.testClinicalScope ? TEST_POLICY : DEFAULT_POLICY_CONFIG };
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
   const method = req.method ?? 'GET';
@@ -123,10 +128,88 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       return reply(ctx, 200, { granted: true, userId: target, role });
     }
 
+    // ---- clinical record shell (synthetic data only until real sign-in and the scope matrix exist)
+    if (path === '/v0/patients' || path.startsWith('/v0/patients/')) {
+      if (!services.records) throw new HttpError(404, 'not_found');
+      return await handlePatients(ctx, path, method);
+    }
+
     throw new HttpError(404, 'not_found');
   } catch (e) {
+    if (e instanceof RecordError) return reply(ctx, e.code === 'RULE_VIOLATION' ? 409 : 400, { error: e.code === 'RULE_VIOLATION' ? 'conflict' : 'invalid_input', message: e.message });
     if (e instanceof HttpError) return reply(ctx, e.status, { error: e.code });
     process.stdout.write(JSON.stringify({ level: 'error', message: 'unexpected error in /v0 route', correlationId: correlationId ?? randomUUID(), error: e instanceof Error ? e.name : 'unknown' }) + '\n');
     return reply(ctx, 500, { error: 'internal_error' });
   }
+}
+
+
+const PATIENT_PATH = /^\/v0\/patients\/([^/]+)(?:\/(history|encounters|corrections)(?:\/([^/]+)\/(notes|close))?)?$/;
+
+async function handlePatients(ctx: Ctx, path: string, method: string): Promise<void> {
+  const records = ctx.services.records!;
+  const a = await authenticate(ctx);
+  const tenantId = a.claims.tenantId;
+  const deny = (d: { reasons: readonly string[] }) => reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
+  const done = (action: string, patientId: string, eventId: string) =>
+    ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action, resourceType: 'patient', resourceId: patientId, outcome: 'success', correlationId: ctx.correlationId, refs: { eventId } });
+
+  if (path === '/v0/patients') {
+    if (method === 'GET') {
+      // Listing is already limited to patients the caller has a care relationship with.
+      const d = await authorize(ctx, a, 'record.read', { type: 'patient_list', tenantId, careRelationship: true });
+      if (!d.allowed) return deny(d);
+      return reply(ctx, 200, { patients: await records.listPatientsFor(tenantId, a.claims.userId) });
+    }
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+    const body = await readJsonObject(ctx.req);
+    const d = await authorize(ctx, a, 'record.create', { type: 'patient', tenantId });
+    if (!d.allowed) return deny(d);
+    const payload = validatePayload('patient.registered', body);
+    if (ctx.config.dataMode === 'synthetic') assertSyntheticLabel(payload['label']!);
+    const r = await records.registerPatient(tenantId, a.claims.userId, payload);
+    await done('record.patient_registered', r.patientId, r.event.id);
+    return reply(ctx, 201, { patientId: r.patientId });
+  }
+
+  const m = PATIENT_PATH.exec(path);
+  if (!m) throw new HttpError(404, 'not_found');
+  const patientId = m[1]!;
+  if (!UUID.test(patientId)) throw new HttpError(400, 'bad_request');
+  const part = m[2]; const encounterId = m[3]; const sub = m[4];
+
+  // A patient that does not exist and a patient the caller has no relationship with answer identically (no existence oracle).
+  const related = await records.hasCareRelationship(tenantId, a.claims.userId, patientId);
+  const resource: Resource = { type: 'patient', tenantId, id: patientId, careRelationship: related };
+
+  if (part === 'history') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
+    const d = await authorize(ctx, a, 'record.read', resource);
+    if (!d.allowed) return deny(d);
+    const events = await records.history(tenantId, patientId);
+    const view = deriveView(events);
+    return reply(ctx, 200, {
+      patientId, chainOk: verifyHistory(events).ok, label: view.label, encounters: view.encounters,
+      events: events.map((e) => ({ sequence: e.sequence, id: e.id, kind: e.kind, encounterId: e.encounterId, recordedBy: e.recordedBy, recordedAt: e.recordedAt })),
+    });
+  }
+
+  if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+  const body = await readJsonObject(ctx.req);
+  const d = await authorize(ctx, a, 'record.write', resource);
+  if (!d.allowed) return deny(d);
+  let request: EventRequest; let action: string;
+  if (part === 'encounters' && !encounterId) { request = { kind: 'encounter.opened', payload: body }; action = 'record.encounter_opened'; }
+  else if (part === 'encounters' && sub === 'notes') { request = { kind: 'note.added', encounterId: encounterId!, payload: body }; action = 'record.note_added'; }
+  else if (part === 'encounters' && sub === 'close') { request = { kind: 'encounter.closed', encounterId: encounterId!, payload: body }; action = 'record.encounter_closed'; }
+  else if (part === 'corrections') {
+    const target = body['correctsEventId'];
+    if (typeof target !== 'string' || !UUID.test(target)) throw new HttpError(400, 'bad_request');
+    const { correctsEventId: _omit, ...rest } = body;
+    request = { kind: 'correction.added', correctsEventId: target, payload: rest }; action = 'record.correction_added';
+  } else throw new HttpError(404, 'not_found');
+  if ('encounterId' in request && !UUID.test(request.encounterId)) throw new HttpError(400, 'bad_request');
+  const event = await records.append(tenantId, patientId, a.claims.userId, request);
+  await done(action, patientId, event.id);
+  return reply(ctx, 201, { eventId: event.id, ...(event.kind === 'encounter.opened' ? { encounterId: event.id } : {}) });
 }

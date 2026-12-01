@@ -172,8 +172,102 @@ REVOKE ALL ON cp.role_assignment, cp.session, cp.session_token FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON cp.role_assignment, cp.session, cp.session_token TO care_app;
 `;
 
+const patientsAndHistory = `
+-- A row's synthetic flag must also match its tenant's: a real-mode session cannot write real rows into a synthetic
+-- tenant, nor synthetic rows into a real one. (Replaces the function from the first migration; the tenant table itself is skipped.)
+CREATE OR REPLACE FUNCTION cp.enforce_data_mode() RETURNS trigger LANGUAGE plpgsql AS
+$$
+DECLARE mode text := current_setting('care_pathway.data_mode', true);
+BEGIN
+  IF mode IS NULL OR mode = '' THEN
+    RAISE EXCEPTION 'care_pathway.data_mode is not set; refusing to write' USING ERRCODE = 'check_violation';
+  END IF;
+  IF mode NOT IN ('synthetic', 'real') THEN
+    RAISE EXCEPTION 'care_pathway.data_mode must be synthetic or real' USING ERRCODE = 'check_violation';
+  END IF;
+  IF mode = 'synthetic' AND NEW.synthetic IS NOT TRUE THEN
+    RAISE EXCEPTION 'non-synthetic row refused in synthetic data mode' USING ERRCODE = 'check_violation';
+  END IF;
+  IF mode = 'real' AND NEW.synthetic IS NOT FALSE THEN
+    RAISE EXCEPTION 'synthetic row refused in real data mode' USING ERRCODE = 'check_violation';
+  END IF;
+  IF TG_TABLE_NAME <> 'tenant' THEN
+    PERFORM 1 FROM cp.tenant t WHERE t.id = NEW.tenant_id AND t.synthetic IS NOT DISTINCT FROM NEW.synthetic;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'row synthetic flag does not match its tenant' USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- Patients, care relationships and an append-only, hash-chained history per patient. Tenant-scoped, forced
+-- row-level security, tenant-aware foreign keys, the data-mode guard, and no way to change or delete history.
+CREATE TABLE cp.patient (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  synthetic boolean NOT NULL,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, created_by) REFERENCES cp.app_user (tenant_id, id)
+);
+
+CREATE TABLE cp.care_relationship (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  patient_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz,
+  UNIQUE (tenant_id, patient_id, user_id),
+  FOREIGN KEY (tenant_id, patient_id) REFERENCES cp.patient (tenant_id, id),
+  FOREIGN KEY (tenant_id, user_id) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE INDEX care_relationship_user_idx ON cp.care_relationship (tenant_id, user_id) WHERE ended_at IS NULL;
+
+CREATE TABLE cp.patient_event (
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  patient_id uuid NOT NULL,
+  sequence bigint NOT NULL CHECK (sequence >= 0),
+  id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('patient.registered','encounter.opened','encounter.closed','note.added','correction.added')),
+  encounter_id uuid,
+  recorded_by uuid NOT NULL,
+  recorded_at_iso text NOT NULL,
+  payload jsonb NOT NULL,
+  corrects_event_id uuid,
+  previous_hash text NOT NULL CHECK (length(previous_hash) = 64),
+  hash text NOT NULL CHECK (length(hash) = 64),
+  synthetic boolean NOT NULL,
+  PRIMARY KEY (tenant_id, patient_id, sequence),
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, patient_id) REFERENCES cp.patient (tenant_id, id),
+  FOREIGN KEY (tenant_id, recorded_by) REFERENCES cp.app_user (tenant_id, id),
+  FOREIGN KEY (tenant_id, corrects_event_id) REFERENCES cp.patient_event (tenant_id, id)
+);
+
+CREATE TRIGGER patient_data_mode BEFORE INSERT OR UPDATE ON cp.patient FOR EACH ROW EXECUTE FUNCTION cp.enforce_data_mode();
+CREATE TRIGGER patient_event_data_mode BEFORE INSERT OR UPDATE ON cp.patient_event FOR EACH ROW EXECUTE FUNCTION cp.enforce_data_mode();
+CREATE TRIGGER patient_no_change BEFORE UPDATE OR DELETE ON cp.patient FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER patient_event_no_change BEFORE UPDATE OR DELETE ON cp.patient_event FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER patient_event_no_truncate BEFORE TRUNCATE ON cp.patient_event FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER patient_no_truncate BEFORE TRUNCATE ON cp.patient FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+
+ALTER TABLE cp.patient ENABLE ROW LEVEL SECURITY;           ALTER TABLE cp.patient FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.care_relationship ENABLE ROW LEVEL SECURITY; ALTER TABLE cp.care_relationship FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.patient_event ENABLE ROW LEVEL SECURITY;     ALTER TABLE cp.patient_event FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cp.patient           USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.care_relationship USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.patient_event     USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+
+REVOKE ALL ON cp.patient, cp.care_relationship, cp.patient_event FROM PUBLIC;
+GRANT SELECT, INSERT ON cp.patient, cp.patient_event TO care_app;
+GRANT SELECT, INSERT, UPDATE ON cp.care_relationship TO care_app;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: '0001', name: 'foundation', sql: foundation },
   { version: '0002', name: 'ledger_read', sql: ledgerRead },
   { version: '0003', name: 'directory_and_sessions', sql: directoryAndSessions },
+  { version: '0004', name: 'patients_and_history', sql: patientsAndHistory },
 ];

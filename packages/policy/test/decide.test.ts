@@ -23,7 +23,7 @@ describe('isolation', () => {
 });
 
 describe('deny by default: every role and every action', () => {
-  it('only allows what a rule explicitly allows (9 roles by 10 actions, no scope matrix)', () => {
+  it('only allows what a rule explicitly allows (9 roles by 11 actions, no scope matrix)', () => {
     const allowed: string[] = [];
     for (const role of ROLES) {
       for (const action of ACTIONS) {
@@ -43,7 +43,7 @@ describe('deny by default: every role and every action', () => {
   });
   it('denies clinical record access for every role until the scope matrix is approved', () => {
     for (const role of ROLES) {
-      for (const a of ['record.read', 'record.write'] as const) {
+      for (const a of ['record.read', 'record.write', 'record.create'] as const) {
         const d = decide(as({ roles: [role] }), a, { ...pkg, careRelationship: true }, ctx);
         expect(d.effect).toBe('deny');
         expect(d.reasons.join(' ')).toMatch(/scope-of-practice matrix is not approved/);
@@ -104,6 +104,22 @@ describe('clinical record access once a scope matrix is supplied', () => {
     expect(d.obligations).toContainEqual({ kind: 'break_glass_review', dueWithinHours: 24 });
     expect(decide(doctor, 'record.write', patient, { ...ctx, breakGlass: bg }, cfg).effect).toBe('deny');
     expect(decide(doctor, 'record.read', patient, { ...ctx, breakGlass: { ...bg, expiresAt: '2026-11-23T09:00:00.000Z' } }, cfg).effect).toBe('deny');
+  });
+});
+
+describe('creating a clinical record', () => {
+  const cfg: PolicyConfig = { stepUpWindowMinutes: 5, clinicalScope: { 'record.read': ['clinician', 'nurse'], 'record.write': ['clinician'] } };
+  const patient: Resource = { type: 'patient', tenantId: 't1' };
+  it('is decided by role scope alone, because no care relationship exists yet', () => {
+    expect(outcome(as({ roles: ['clinician'] }), 'record.create', patient, ctx, cfg)).toBe('allow');
+    expect(outcome(as({ roles: ['nurse'] }), 'record.create', patient, ctx, cfg)).toBe('deny');
+    expect(outcome(as({ roles: ['administrator'] }), 'record.create', patient, ctx, cfg)).toBe('deny');
+  });
+  it('is denied for everyone while the scope matrix is not supplied', () => {
+    expect(outcome(as({ roles: ['clinician'] }), 'record.create', patient, ctx)).toBe('deny');
+  });
+  it('still respects tenant isolation', () => {
+    expect(outcome(as({ roles: ['clinician'] }), 'record.create', { ...patient, tenantId: 't2' }, ctx, cfg)).toBe('deny');
   });
 });
 

@@ -18,6 +18,7 @@
       "@care-pathway/config": ["./packages/config/src/index.ts"],
       "@care-pathway/policy": ["./packages/policy/src/index.ts"],
       "@care-pathway/sessions": ["./packages/sessions/src/index.ts"],
+      "@care-pathway/clinical-record": ["./packages/clinical-record/src/index.ts"],
       "@care-pathway/adapters-postgres": ["./packages/adapters-postgres/src/index.ts"]
     }
   },

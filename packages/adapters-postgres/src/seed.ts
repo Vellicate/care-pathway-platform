@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { withTenant } from './db.js';
 
 /**
- * Obviously synthetic starting data for the test tier: two tenants and a handful of users with fixed ids, so the
+ * Obviously synthetic starting data for the test tier: two tenants and a handful of users (including a clinician and a nurse) with fixed ids, so the
  * seed can be repeated safely and tests can refer to them. Never real people. Synthetic mode only.
  */
 export const SYNTHETIC_TENANT_A = 'a0000000-0000-4000-8000-000000000001';
@@ -15,6 +15,8 @@ export const SYNTHETIC_USERS: readonly { id: string; tenantId: string; name: str
   { id: 'a0000000-0000-4000-8000-0000000000a3', tenantId: SYNTHETIC_TENANT_A, name: 'Synthetic Clinical Owner', role: 'clinical_owner' },
   { id: 'a0000000-0000-4000-8000-0000000000a4', tenantId: SYNTHETIC_TENANT_A, name: 'Synthetic Second Reviewer', role: 'second_reviewer' },
   { id: 'a0000000-0000-4000-8000-0000000000a5', tenantId: SYNTHETIC_TENANT_A, name: 'Synthetic Safety Reviewer', role: 'independent_safety_reviewer' },
+  { id: 'a0000000-0000-4000-8000-0000000000a6', tenantId: SYNTHETIC_TENANT_A, name: 'Synthetic Clinician', role: 'clinician' },
+  { id: 'a0000000-0000-4000-8000-0000000000a7', tenantId: SYNTHETIC_TENANT_A, name: 'Synthetic Nurse', role: 'nurse' },
   { id: 'b0000000-0000-4000-8000-0000000000b1', tenantId: SYNTHETIC_TENANT_B, name: 'Synthetic Administrator B', role: 'administrator' },
 ];
 

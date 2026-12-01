@@ -62,7 +62,7 @@ async function protectedRoutes(appUrl: string): Promise<void> {
   try { await seedSynthetic(seedPool, 'care_app'); } finally { await seedPool.end(); }
   const secret = randomBytes(24).toString('hex');
   const port = 19_000 + Math.floor(Math.random() * 900);
-  const child = spawn(process.execPath, [BUNDLE], { env: { PATH: process.env['PATH'] ?? '', APP_ENV: 'test', PORT: String(port), APP_DATABASE_URL: appUrl, TEST_LOGIN_SECRET: secret }, stdio: 'ignore' });
+  const child = spawn(process.execPath, [BUNDLE], { env: { PATH: process.env['PATH'] ?? '', APP_ENV: 'test', PORT: String(port), APP_DATABASE_URL: appUrl, TEST_LOGIN_SECRET: secret, TEST_CLINICAL_SCOPE: 'true' }, stdio: 'ignore' });
   const admin = SYNTHETIC_USERS.find((u) => u.role === 'administrator' && u.tenantId === SYNTHETIC_TENANT_A)!;
   const j = async (method: string, path: string, headers: Record<string, string> = {}, body?: unknown) => {
     const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
@@ -79,6 +79,25 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     check('protected routes: identity and role come from the database', me.status === 200 && JSON.stringify(me.body?.['roles']) === '["administrator"]', JSON.stringify(me.body));
     const audit = await j('GET', '/v0/audit', { authorization: `Bearer ${token}` });
     check('protected routes: audit log readable by the administrator, chain intact', audit.status === 200 && audit.body?.['chainOk'] === true, JSON.stringify(audit.body).slice(0, 200));
+
+    // The synthetic clinical record shell, on the built service.
+    const clin = SYNTHETIC_USERS.find((u) => u.role === 'clinician' && u.tenantId === SYNTHETIC_TENANT_A)!;
+    const cl = await j('POST', '/v0/test/login', { 'x-test-login-secret': secret }, { tenantId: SYNTHETIC_TENANT_A, userId: clin.id });
+    const auth = { authorization: `Bearer ${String(cl.body?.['accessToken'] ?? '')}` };
+    const pat = await j('POST', '/v0/patients', auth, { label: 'Synthetic Patient (smoke)' });
+    check('records: a clinician registers a synthetic patient', pat.status === 201, JSON.stringify(pat.body));
+    const pid = String(pat.body?.['patientId'] ?? '');
+    const real = await j('POST', '/v0/patients', auth, { label: 'Real Person' });
+    check('records: a label that is not synthetic is refused', real.status === 400, String(real.status));
+    const enc = await j('POST', `/v0/patients/${pid}/encounters`, auth, { reason: 'Synthetic smoke visit' });
+    const note = await j('POST', `/v0/patients/${pid}/encounters/${String(enc.body?.['encounterId'] ?? '')}/notes`, auth, { text: 'smoke note' });
+    check('records: an encounter and a note are recorded', enc.status === 201 && note.status === 201, `${enc.status} ${note.status}`);
+    const hist = await j('GET', `/v0/patients/${pid}/history`, auth);
+    check('records: the history reads back with an intact chain', hist.status === 200 && hist.body?.['chainOk'] === true && Array.isArray(hist.body?.['events']) && hist.body['events'].length === 3, JSON.stringify(hist.body).slice(0, 200));
+    const nurse = SYNTHETIC_USERS.find((u) => u.role === 'nurse')!;
+    const nl = await j('POST', '/v0/test/login', { 'x-test-login-secret': secret }, { tenantId: SYNTHETIC_TENANT_A, userId: nurse.id });
+    const denied = await j('GET', `/v0/patients/${pid}/history`, { authorization: `Bearer ${String(nl.body?.['accessToken'] ?? '')}` });
+    check('records: a nurse with no care relationship is refused', denied.status === 403, String(denied.status));
   } finally { child.kill('SIGTERM'); }
 }
 

@@ -1,4 +1,5 @@
 import type { AuditEvent, AuditEventInput } from '@care-pathway/audit';
+import type { RecordStore } from '@care-pathway/clinical-record';
 import type { Role } from '@care-pathway/policy';
 import type { SessionService } from '@care-pathway/sessions';
 
@@ -20,6 +21,8 @@ export interface ApiServices {
   readonly sessions: SessionService;
   readonly directory: Directory;
   readonly audit: TenantAudit;
+  /** The clinical record shell (patients, encounters, append-only history). Without it the record routes answer 404. */
+  readonly records?: RecordStore;
   /** Present only in synthetic test environments: enables the test login. */
   readonly testLoginSecret?: string;
 }

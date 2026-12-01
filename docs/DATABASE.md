@@ -17,6 +17,10 @@ PostgreSQL is the canonical database in every environment (decision D29). Target
 
 `role_assignment`, `session` and `session_token` are tenant-scoped with forced row-level security. Their foreign keys **include the tenant** (for example `(tenant_id, user_id)` references `app_user (tenant_id, id)`), because PostgreSQL checks foreign keys without applying row-level security: a plain reference would let a row in one tenant point at a user of another. Session tokens are stored only as SHA-256 hashes, and a token is `<tenantId>.<random>` so the service knows which tenant context to open before it can look the token up.
 
+## Patients and history (migrations 0004)
+
+`patient` (registry), `care_relationship` (who may see whom) and `patient_event` (the history) are tenant-scoped with forced row-level security and tenant-aware foreign keys. `patient` and `patient_event` cannot be updated, deleted or truncated (triggers, even for a superuser); the application role can only read and insert. Each patient's events form a hash chain (`previous_hash`, `hash`), appends are serialised per patient with an advisory lock, and the store refuses to extend a history that no longer verifies. The data-mode guard now also checks that a row's synthetic flag **matches its tenant's**, so a real-mode session cannot write real rows into a synthetic tenant or the reverse.
+
 ## How the application uses it
 
 All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appRole }, fn)`. It opens a transaction, switches to the unprivileged role, and sets the tenant and data-mode context for that transaction only, so nothing leaks to the next user of a pooled connection.
