@@ -113,6 +113,9 @@ The service writes one line first, `starting`, which lists which settings exist 
 |---|---|---|
 | `refusing to start: invalid configuration` and an issue text | A setting is missing or wrong (`APP_ENV`, `DATA_MODE`, `AI_PROVIDER`, or `DATABASE_URL` not a PostgreSQL address) | Correct the environment variable and redeploy |
 | `refusing to start: the database login is a superuser...` | `DATABASE_URL` holds the **administrator** (`postgres`) address | Run `scripts/voroa-db-setup.ps1` and paste the application address it leaves on the clipboard |
+| `database check ... "cause":"28P01"` (or `28000`) | The database login or password in `DATABASE_URL` is wrong or out of date (each run of the setup script rotates it) | Re-run the setup script and paste the new application address once |
+| `"cause":"ECONNREFUSED"`, `"ETIMEDOUT"` or `"ENOTFOUND"` | The service cannot reach the database address | Check the address was pasted whole; check the service is in the same Voroa workspace as the database; tell the project team |
+| `"cause"` is a certificate code (for example `SELF_SIGNED_CERT_IN_CHAIN`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, `ERR_TLS_CERT_ALTNAME_INVALID`) | The database's security certificate is not accepted from inside the platform | Send the code to the project team; do not turn encryption checks off |
 | no log line at all, and the platform's health check fails | The platform probes a path the service did not answer | The service now answers 200 on both `/` and `/healthz`; set the health check path to `/healthz` |
 | `hasPort: false` in the `starting` line | The platform did not supply `PORT` | Tell the project team; do not set it by hand without advice |
 | Voroa page "Starting your app... resting to save resources" | Free services can be put to sleep and woken by the first visit | Wait a few seconds and reload; check the Free plan hours |

@@ -39,6 +39,7 @@ if (config.databaseConfigured && databaseUrl) {
     if (cached && Date.now() - cached.at < 10_000) return cached.value;
     const value = await checkDatabase(pool);
     cached = { at: Date.now(), value };
+    if (value.status !== 'ok') log('error', 'database check', { status: value.status, reason: value.reason ?? 'none', cause: value.cause ?? 'none' });
     return value;
   };
   const first = await checkDatabase(pool);
@@ -48,7 +49,7 @@ if (config.databaseConfigured && databaseUrl) {
     await pool.end().catch(() => undefined);
     process.exit(1);
   }
-  log(first.status === 'ok' ? 'info' : 'error', 'database check', { status: first.status, reason: first.reason ?? 'none' });
+  log(first.status === 'ok' ? 'info' : 'error', 'database check', { status: first.status, reason: first.reason ?? 'none', cause: first.cause ?? 'none' });
 }
 
 const audit = new InMemoryAuditLog();

@@ -255,6 +255,13 @@ describe('application login and database safety check', () => {
 
   it('health reports database_unreachable instead of crashing', async () => {
     const dead = track(createPool('postgresql://nobody:pw@127.0.0.1:1/none', 1));
-    expect(await checkDatabase(dead)).toEqual({ status: 'degraded', reason: 'database_unreachable' });
+    expect(await checkDatabase(dead)).toMatchObject({ status: 'degraded', reason: 'database_unreachable', cause: 'ECONNREFUSED' });
+  });
+
+  it('names the cause of a failed login, without any secret, so the right fix is obvious', async () => {
+    const wrong = track(createPool(urlFor(db.name, 'wrongwrongwrongwrongwrongwrong1234'), 1));
+    const h = await checkDatabase(wrong);
+    expect(h).toMatchObject({ status: 'degraded', reason: 'database_unreachable', cause: '28P01' });
+    expect(JSON.stringify(h)).not.toMatch(/wrongwrong|password|127\.0\.0\.1/i);
   });
 });
