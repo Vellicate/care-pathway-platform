@@ -24,6 +24,8 @@ export interface AppConfig {
   readonly diagnostics: boolean;
   /** Test tier only: a shared-secret login for synthetic users exists. The secret itself is never kept in the config object. */
   readonly testLoginEnabled: boolean;
+  /** Test tier only: a stand-in for the scope-of-practice matrix (D7), so synthetic clinical records can be exercised. */
+  readonly testClinicalScope: boolean;
   /** Shown on every screen and report while data is synthetic (ENV-01). */
   readonly banner: string | null;
 }
@@ -71,6 +73,9 @@ export function loadConfig(env: Env): AppConfig {
   const rawDiag = env['DIAGNOSTICS'];
   if (rawDiag !== undefined && rawDiag !== '' && rawDiag !== 'true' && rawDiag !== 'false') issues.push('DIAGNOSTICS must be "true" or "false".');
 
+  const rawScope = env['TEST_CLINICAL_SCOPE'];
+  if (rawScope !== undefined && rawScope !== '' && rawScope !== 'true' && rawScope !== 'false') issues.push('TEST_CLINICAL_SCOPE must be "true" or "false".');
+
   const testSecret = env['TEST_LOGIN_SECRET'];
   if (testSecret !== undefined && testSecret !== '' && testSecret.length < 24) issues.push('TEST_LOGIN_SECRET must be at least 24 characters.');
 
@@ -87,6 +92,7 @@ export function loadConfig(env: Env): AppConfig {
     if (e === 'production' && mode === 'synthetic') issues.push('Production must not run in synthetic mode; use staging for synthetic data.');
     if (rawAi === 'free_tier' && mode !== 'synthetic') issues.push('A free-tier AI provider is allowed only with synthetic data.');
     if (rawDiag === 'true' && mode !== 'synthetic') issues.push('DIAGNOSTICS is allowed only with synthetic data.');
+    if (rawScope === 'true' && (e === 'production' || mode !== 'synthetic')) issues.push('TEST_CLINICAL_SCOPE (the stand-in scope of practice) must never exist in production or with real data.');
     if (testSecret && (e === 'production' || mode !== 'synthetic')) issues.push('TEST_LOGIN_SECRET (the test login) must never exist in production or with real data.');
   }
 
@@ -103,6 +109,7 @@ export function loadConfig(env: Env): AppConfig {
     realDataGateRef: gate,
     diagnostics: rawDiag === 'true',
     testLoginEnabled: Boolean(testSecret),
+    testClinicalScope: rawScope === 'true',
     banner: mode === 'synthetic' ? SYNTHETIC_BANNER : null,
   });
 }

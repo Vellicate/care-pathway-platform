@@ -8,3 +8,4 @@ export * from './connection-info.js';
 export * from './session-store.js';
 export * from './directory.js';
 export * from './seed.js';
+export * from './record-store.js';

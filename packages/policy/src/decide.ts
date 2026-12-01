@@ -77,6 +77,13 @@ export function decide(subject: Subject, action: Action, resource: Resource, con
     case 'audit.read':
       return has(subject, 'administrator') ? allow() : deny('Only an administrator may read the audit log.');
 
+    case 'record.create': {
+      // Registering a new record: there is no care relationship yet, so the role scope alone decides.
+      const permitted = config.clinicalScope['record.write'] ?? [];
+      if (permitted.length === 0) return deny('The scope-of-practice matrix is not approved (decision D7); clinical record access is denied until it is supplied.');
+      return has(subject, ...permitted) ? allow() : deny('Role not permitted to create clinical records.');
+    }
+
     case 'record.read':
     case 'record.write': {
       const permitted = config.clinicalScope[action] ?? [];

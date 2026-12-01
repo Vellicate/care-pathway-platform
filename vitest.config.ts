@@ -12,6 +12,7 @@ export default defineConfig({
       '@care-pathway/config': p('./packages/config/src/index.ts'),
       '@care-pathway/policy': p('./packages/policy/src/index.ts'),
       '@care-pathway/sessions': p('./packages/sessions/src/index.ts'),
+      '@care-pathway/clinical-record': p('./packages/clinical-record/src/index.ts'),
       '@care-pathway/adapters-postgres': p('./packages/adapters-postgres/src/index.ts'),
     },
   },

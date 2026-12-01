@@ -51,3 +51,10 @@ PostgreSQL 18.6; pgcrypto, pg_trgm and pgvector 0.8.7 install on the free databa
 ## Update 1 Dec 2026: test tier verified on Voroa
 
 The synthetic-data test tier runs on Voroa with the limited application login (`APP_DATABASE_URL`), PostgreSQL 18.6, Node 22, and the service's database check reporting ok. The service refuses the administrator (`postgres`) login by design. Voroa remains **test tier only**; production hosting (D5) is undecided and is governed by ADR-028 (draft). Setup, lessons and the working configuration are in `docs/HOSTING_VOROA.md` sections 2A and 2B.
+
+## Update 2 Dec 2026: sovereignty answers
+
+| ID | Decision |
+|---|---|
+| D59 | "Jurisdiction and control in India" covers code hosting and CI. Interim rule and migration plan: `docs/CODE_HOSTING_INDIA.md`. The owner must accept the interim rule (development on GitHub with synthetic content only) |
+| D60 | Surendra Saxena owns platform operations (on-call, patching, restore drills). Open: whether the team plan resources it |

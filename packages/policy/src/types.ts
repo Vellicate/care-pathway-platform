@@ -11,7 +11,7 @@ export type Role = (typeof ROLES)[number];
 
 export const ACTIONS = [
   'package.upload', 'package.review', 'package.approve', 'package.release', 'package.withdraw',
-  'admin.role.grant', 'admin.configure', 'audit.read', 'record.read', 'record.write',
+  'admin.role.grant', 'admin.configure', 'audit.read', 'record.read', 'record.write', 'record.create',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 

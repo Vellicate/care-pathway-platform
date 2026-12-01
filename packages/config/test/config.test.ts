@@ -3,6 +3,17 @@ import { ConfigError, SYNTHETIC_BANNER, loadConfig } from '../src/index.js';
 
 const run = (env: Record<string, string>) => () => loadConfig(env);
 
+describe('test clinical scope switch', () => {
+  it('is off by default and on only when set to true', () => {
+    expect(loadConfig({ APP_ENV: 'test' }).testClinicalScope).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', TEST_CLINICAL_SCOPE: 'true' }).testClinicalScope).toBe(true);
+  });
+  it('refuses other values, and refuses to exist in production or with real data', () => {
+    expect(() => loadConfig({ APP_ENV: 'test', TEST_CLINICAL_SCOPE: 'yes' })).toThrow(/TEST_CLINICAL_SCOPE must be/);
+    expect(() => loadConfig({ APP_ENV: 'production', DATA_MODE: 'real', REAL_DATA_GATE_REF: 'GATE-2027-001', TEST_CLINICAL_SCOPE: 'true' })).toThrow(/must never exist in production/);
+  });
+});
+
 describe('test login switch', () => {
   const secret = 'S'.repeat(32);
   it('is off by default and on when a long enough secret is set', () => {

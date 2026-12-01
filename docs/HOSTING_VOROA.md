@@ -156,6 +156,29 @@ Setting it up:
 4. The log should say `protected routes enabled` with `"testLogin":true`.
 5. Run `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-api.ps1`, enter the service address and the secret (hidden). It runs 16 checks and prints `ALL CHECKS PASSED`.
 
+## 2D. Synthetic clinical record routes (patients, encounters, notes, corrections)
+
+A clinical record shell now exists on the test tier: patients, encounters, notes and corrections, kept as an **append-only, hash-chained history per patient** in PostgreSQL (tenant-isolated, no update or delete possible, even for a superuser). Synthetic data only.
+
+| Route | Needs |
+|---|---|
+| `POST /v0/patients` `{label}` | scope `record.create`; the label must start with "Synthetic " in a synthetic environment; the registering user gets a care relationship |
+| `GET /v0/patients` | scope `record.read`; lists only patients the caller has a care relationship with |
+| `GET /v0/patients/{id}/history` | scope `record.read` and a care relationship; returns the events, the readable view (originals beside their corrections) and whether the chain verifies |
+| `POST /v0/patients/{id}/encounters` `{reason}` | scope `record.write` and a care relationship; one open encounter at a time |
+| `POST /v0/patients/{id}/encounters/{eid}/notes` `{text}` | an open encounter |
+| `POST /v0/patients/{id}/encounters/{eid}/close` `{note?}` | the open encounter |
+| `POST /v0/patients/{id}/corrections` `{correctsEventId, text}` | corrects a note by adding an event; the original is never changed |
+
+Rules worth knowing: unknown fields are refused; control characters are refused; history can never be edited or deleted; a history that no longer verifies cannot be extended; a patient that does not exist and a patient the caller may not see answer **identically** (no way to probe for existence); every decision and every change is audited with identifiers only, never clinical text.
+
+**Hazard H-TESTSCOPE:** the scope-of-practice matrix (decision D7) is the clinical owner's and has not been supplied, so by default **every** record action is denied for **every** role. `TEST_CLINICAL_SCOPE=true` switches on a **stand-in** (clinician: create, read, write; nurse: read) purely so synthetic records can be exercised. It is not a clinical decision. The configuration refuses it in production or with real data. Leave it unset unless you are testing, and delete it afterwards.
+
+Setting it up (after section 2C):
+1. In Voroa add `TEST_CLINICAL_SCOPE` = `true`. Save.
+2. Run `scripts/voroa-db-setup.ps1` again (it applies migration 0004, adds a synthetic clinician and nurse, and rotates the application password), paste the new address into `APP_DATABASE_URL`, and redeploy.
+3. Run `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-records.ps1` (service address and test-login secret; 21 checks, ending in `ALL CHECKS PASSED`).
+
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.

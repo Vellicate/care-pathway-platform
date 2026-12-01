@@ -45,7 +45,7 @@ describe('synthetic seed', () => {
     expect(await seedSynthetic(db.pool, 'care_app')).toEqual({ tenants: 2, users: SYNTHETIC_USERS.length });
     const a = await withTenant(db.pool, { tenantId: SYNTHETIC_TENANT_A, dataMode: 'synthetic', appRole: 'care_app' }, (c) => c.query('SELECT count(*)::int AS n FROM cp.app_user'));
     const b = await withTenant(db.pool, { tenantId: SYNTHETIC_TENANT_B, dataMode: 'synthetic', appRole: 'care_app' }, (c) => c.query('SELECT count(*)::int AS n FROM cp.app_user'));
-    expect(a.rows[0].n).toBe(5);
+    expect(a.rows[0].n).toBe(7);
     expect(b.rows[0].n).toBe(1);
   });
   it('only creates obviously synthetic people', async () => {

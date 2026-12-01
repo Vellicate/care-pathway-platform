@@ -1,6 +1,6 @@
 import { InMemoryAuditLog, verifyChain } from '@care-pathway/audit';
 import { ConfigError, loadConfig } from '@care-pathway/config';
-import { PostgresAuditStore, PostgresDirectory, PostgresSessionStore, checkDatabase, createPool, describeConnectionString, type DatabaseHealth, type Pool } from '@care-pathway/adapters-postgres';
+import { PostgresAuditStore, PostgresDirectory, PostgresRecordStore, PostgresSessionStore, checkDatabase, createPool, describeConnectionString, type DatabaseHealth, type Pool } from '@care-pathway/adapters-postgres';
 import { SessionService } from '@care-pathway/sessions';
 import { createApp, type DatabaseProbe } from './server.js';
 import type { ApiServices } from './services.js';
@@ -86,13 +86,14 @@ if (pool) {
   services = {
     sessions: new SessionService(new PostgresSessionStore(pool, config.dataMode, appRole)),
     directory: new PostgresDirectory(pool, config.dataMode, appRole),
+    records: new PostgresRecordStore(pool, config.dataMode, appRole),
     audit: {
       append: (tenantId, input) => auditStore.append(ctxFor(tenantId), input),
       recent: async (tenantId, limit) => { const all = await auditStore.events(ctxFor(tenantId)); return { events: all.slice(-limit), chainOk: verifyChain(all).ok }; },
     },
     ...(config.testLoginEnabled ? { testLoginSecret: process.env['TEST_LOGIN_SECRET'] as string } : {}),
   };
-  log('info', 'protected routes enabled', { testLogin: config.testLoginEnabled });
+  log('info', 'protected routes enabled', { testLogin: config.testLoginEnabled, testClinicalScope: config.testClinicalScope });
 } else if (config.testLoginEnabled) {
   log('error', 'refusing to start: the test login needs a database (set APP_DATABASE_URL)');
   process.exit(1);
