@@ -3,6 +3,18 @@ import { ConfigError, SYNTHETIC_BANNER, loadConfig } from '../src/index.js';
 
 const run = (env: Record<string, string>) => () => loadConfig(env);
 
+describe('diagnostics switch', () => {
+  it('is off by default and on only when set to true', () => {
+    expect(loadConfig({ APP_ENV: 'test' }).diagnostics).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', DIAGNOSTICS: 'true' }).diagnostics).toBe(true);
+    expect(loadConfig({ APP_ENV: 'test', DIAGNOSTICS: 'false' }).diagnostics).toBe(false);
+  });
+  it('refuses other values and refuses to run with real data', () => {
+    expect(() => loadConfig({ APP_ENV: 'test', DIAGNOSTICS: 'yes' })).toThrow(/DIAGNOSTICS must be/);
+    expect(() => loadConfig({ APP_ENV: 'production', DATA_MODE: 'real', REAL_DATA_GATE_REF: 'GATE-2027-001', DIAGNOSTICS: 'true' })).toThrow(/DIAGNOSTICS is allowed only with synthetic data/);
+  });
+});
+
 describe('database address variables', () => {
   it('counts either APP_DATABASE_URL or DATABASE_URL as a configured database', () => {
     expect(loadConfig({ APP_ENV: 'test', APP_DATABASE_URL: 'postgresql://u:p@h/d' }).databaseConfigured).toBe(true);

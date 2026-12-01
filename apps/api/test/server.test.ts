@@ -69,6 +69,35 @@ describe('api shell', () => {
   });
 });
 
+describe('diagnostics in /readyz (test tier, synthetic data only)', () => {
+  const fakePw = ['Qx', '7mP', 'zT4vK', 'n9Rb'].join(''); // built in pieces: no password in the source
+  const address = { variable: 'APP_DATABASE_URL', user: 'care_app_login', host: 'db.example.net', passwordLength: fakePw.length, passwordFingerprint: 'abc123' };
+  const call = async (env: Record<string, string>) => {
+    const config = loadConfig({ APP_ENV: 'test', DATABASE_URL: 'postgresql://x/y', ...env });
+    const s = createApp(config, new InMemoryAuditLog(), async () => ({ status: 'degraded', reason: 'database_unreachable', cause: '28P01' }), address);
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/readyz`);
+    const text = await res.text();
+    await new Promise<void>((r) => s.close(() => r()));
+    return text;
+  };
+  it('shows the cause and the safe address description when switched on', async () => {
+    const body = JSON.parse(await call({ DIAGNOSTICS: 'true' })) as { diagnostics: { cause: string; address: Record<string, unknown> } };
+    expect(body.diagnostics.cause).toBe('28P01');
+    expect(body.diagnostics.address['user']).toBe('care_app_login');
+    expect(body.diagnostics.address['passwordFingerprint']).toBe('abc123');
+  });
+  it('shows nothing extra by default', async () => {
+    const text = await call({});
+    expect(text).not.toContain('diagnostics');
+    expect(text).not.toContain('28P01');
+    expect(text).not.toContain('care_app_login');
+  });
+  it('never contains a password, even when switched on', async () => {
+    expect(await call({ DIAGNOSTICS: 'true' })).not.toContain(fakePw);
+  });
+});
+
 describe('readiness with a database', () => {
   const withDb = loadConfig({ APP_ENV: 'test', DATABASE_URL: 'postgresql://x/y' });
   const run = async (probe: () => Promise<{ status: 'ok' | 'degraded'; reason: string | null } | null>) => {

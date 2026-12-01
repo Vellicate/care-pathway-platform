@@ -26,8 +26,14 @@ const databaseUrl = databaseVariable ? process.env[databaseVariable] : undefined
 if (process.env['APP_DATABASE_URL'] && process.env['DATABASE_URL']) log('info', 'both database variables are set; using APP_DATABASE_URL and ignoring DATABASE_URL');
 
 // Safe description of the database address (never the password): who, where, how, and a short fingerprint.
+let addressInfo: Record<string, string | number | boolean> = {};
 if (databaseUrl) {
   const i = describeConnectionString(databaseUrl);
+  addressInfo = {
+    variable: databaseVariable ?? 'none', valid: i.valid, user: i.user, host: i.host, port: i.port, database: i.database, sslMode: i.sslMode,
+    passwordLength: i.passwordLength, passwordFingerprint: i.passwordFingerprint, hasOuterWhitespace: i.hasOuterWhitespace, hasQuotes: i.hasQuotes,
+    hasAppDatabaseUrl: Boolean(process.env['APP_DATABASE_URL']), hasDatabaseUrl: Boolean(process.env['DATABASE_URL']), node: process.version,
+  };
   log('info', 'database address as saved', {
     variable: databaseVariable ?? 'none', valid: i.valid, user: i.user, host: i.host, port: i.port, database: i.database, sslMode: i.sslMode,
     passwordLength: i.passwordLength, passwordFingerprint: i.passwordFingerprint, hasOuterWhitespace: i.hasOuterWhitespace, hasQuotes: i.hasQuotes,
@@ -68,7 +74,7 @@ if (config.databaseConfigured && databaseUrl) {
 }
 
 const audit = new InMemoryAuditLog();
-const server = createApp(config, audit, probe);
+const server = createApp(config, audit, probe, addressInfo);
 server.listen(config.port, '0.0.0.0', () => {
   log('info', 'listening', { port: config.port, environment: config.env, dataMode: config.dataMode });
 });

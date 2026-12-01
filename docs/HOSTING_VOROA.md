@@ -123,3 +123,6 @@ The service writes one line first, `starting`, which lists which settings exist 
 Node version: Voroa built with Node 20 even though the repository declares 22. The service was tested on both and runs on 20; select Node 22 in the service settings if the option exists (the setting name is not confirmed).
 
 The service's `database address as saved` log line includes `"variable"` (which variable it used) and `"user"` (it must be `care_app_login`). If `user` is `postgres`, the administrator address is being supplied: set `APP_DATABASE_URL` (it wins over `DATABASE_URL`) and delete any `DATABASE_URL`.
+
+### Diagnostics switch (test tier only)
+Setting the environment variable `DIAGNOSTICS=true` makes `/readyz` also show a `diagnostics` block: the cause code of a database failure and a safe description of the saved address (which variable, user, host, port, database, password length, a short password fingerprint, stray-space and quote flags, and which database variables exist). It never contains the password. The service refuses to start with `DIAGNOSTICS=true` unless the data is synthetic. Switch it **off** (delete the variable) when you are done: `/readyz` is public.
