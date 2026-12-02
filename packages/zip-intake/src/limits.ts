@@ -1,5 +1,8 @@
 const MB = 1024 * 1024;
 
+/** Bump whenever a change could alter a report. A stored report is reused only for the same bytes, limits and version (AT-15). */
+export const IMPORTER_VERSION = '2026.12.3';
+
 /**
  * Intake limits (design pack DP-04 section 3.1, accepted under DQ-08; configurable per environment, ZIP-16).
  * The corpus sets the scale: 13.9 MB compressed, 16.5 MB uncompressed, largest Word file 0.35 MB.

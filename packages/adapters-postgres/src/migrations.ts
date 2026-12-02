@@ -265,9 +265,79 @@ GRANT SELECT, INSERT ON cp.patient, cp.patient_event TO care_app;
 GRANT SELECT, INSERT, UPDATE ON cp.care_relationship TO care_app;
 `;
 
+const imports = `
+-- Stored imports (decision D68: PostgreSQL as the test tier's stand-in behind the ImportStore and ObjectStore ports).
+-- Three append-only, tenant-isolated tables: the original upload (only for accepted uploads, content-addressed), the import
+-- job with its report (identical bytes, importer version and limits give one job: AT-15), and the decisions people record.
+-- These hold pathway documents, which are not patient data, so the patient data-mode guard does not apply; storing them is
+-- opt-in in the service (ALLOW_PATHWAY_CONTENT_STORAGE).
+CREATE TABLE cp.import_object (
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  sha256 text NOT NULL CHECK (length(sha256) = 64),
+  size_bytes integer NOT NULL CHECK (size_bytes >= 0),
+  content bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, sha256),
+  CHECK (octet_length(content) = size_bytes)
+);
+
+CREATE TABLE cp.import_job (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  uploaded_by uuid NOT NULL,
+  upload_name text NOT NULL CHECK (length(upload_name) <= 120),
+  sha256 text NOT NULL CHECK (length(sha256) = 64),
+  size_bytes integer NOT NULL CHECK (size_bytes >= 0),
+  status text NOT NULL CHECK (status IN ('accepted', 'refused')),
+  importer_version text NOT NULL,
+  limits_profile text NOT NULL CHECK (limits_profile IN ('test', 'production')),
+  object_stored boolean NOT NULL,
+  report jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, sha256, importer_version, limits_profile),
+  FOREIGN KEY (tenant_id, uploaded_by) REFERENCES cp.app_user (tenant_id, id),
+  CHECK (NOT object_stored OR status = 'accepted')
+);
+
+CREATE TABLE cp.import_decision (
+  seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  import_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('hub', 'link', 'conflict', 'duplicate', 'library')),
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 700),
+  choice jsonb NOT NULL,
+  note text NOT NULL DEFAULT '' CHECK (length(note) <= 500),
+  decided_by uuid NOT NULL,
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, import_id) REFERENCES cp.import_job (tenant_id, id),
+  FOREIGN KEY (tenant_id, decided_by) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE INDEX import_decision_import_idx ON cp.import_decision (tenant_id, import_id, seq);
+
+CREATE TRIGGER import_object_no_change BEFORE UPDATE OR DELETE ON cp.import_object FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER import_job_no_change BEFORE UPDATE OR DELETE ON cp.import_job FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER import_decision_no_change BEFORE UPDATE OR DELETE ON cp.import_decision FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER import_object_no_truncate BEFORE TRUNCATE ON cp.import_object FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER import_job_no_truncate BEFORE TRUNCATE ON cp.import_job FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER import_decision_no_truncate BEFORE TRUNCATE ON cp.import_decision FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+
+ALTER TABLE cp.import_object ENABLE ROW LEVEL SECURITY;   ALTER TABLE cp.import_object FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.import_job ENABLE ROW LEVEL SECURITY;      ALTER TABLE cp.import_job FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.import_decision ENABLE ROW LEVEL SECURITY; ALTER TABLE cp.import_decision FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cp.import_object   USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.import_job      USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.import_decision USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+
+REVOKE ALL ON cp.import_object, cp.import_job, cp.import_decision FROM PUBLIC;
+GRANT SELECT, INSERT ON cp.import_object, cp.import_job, cp.import_decision TO care_app;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: '0001', name: 'foundation', sql: foundation },
   { version: '0002', name: 'ledger_read', sql: ledgerRead },
   { version: '0003', name: 'directory_and_sessions', sql: directoryAndSessions },
   { version: '0004', name: 'patients_and_history', sql: patientsAndHistory },
+  { version: '0005', name: 'imports', sql: imports },
 ];

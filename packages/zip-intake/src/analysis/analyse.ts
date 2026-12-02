@@ -21,7 +21,7 @@ export interface AnalysisOptions {
   readonly navigationNames?: readonly string[];
 }
 
-export interface PackageAnalysis { readonly name: string; readonly documents: number; readonly hub: HubDecision; readonly manifestIssues: readonly string[] }
+export interface PackageAnalysis { readonly name: string; readonly documents: number; readonly documentPaths: readonly string[]; readonly hub: HubDecision; readonly manifestIssues: readonly string[]; readonly manifest: Manifest | null }
 export interface AnalysisReport {
   packages: PackageAnalysis[];
   hubsNeedingConfirmation: number;
@@ -52,8 +52,10 @@ export function analyseUpload(docs: readonly AnalysedDocument[], opts: AnalysisO
 
   const packages: PackageAnalysis[] = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([name, ds]) => {
     const manifest = opts.manifests?.get(name);
-    const hub = detectHub({ name, documents: ds.map((d) => ({ path: d.path, links: linkCount(d) })), ...(manifest?.hub ? { manifestHub: manifest.hub } : {}) });
-    return { name, documents: ds.length, hub, manifestIssues: manifest?.issues ?? [] };
+    const hub = detectHub({ name, documents: ds.map((d) => ({ path: d.path, links: linkCount(d) })), ...(manifest?.hub ? { manifestHub: manifest.hub } : {}), ...(manifest?.kind ? { kind: manifest.kind } : {}) });
+    const have = new Set(ds.map((d) => fileKey(d.path)));
+    const missing = (manifest?.sections ?? []).filter((x) => !have.has(fileKey(x))).slice(0, 20).map((x) => `The manifest lists "${x.slice(0, 80)}" as a section, but no such file is in the package.`);
+    return { name, documents: ds.length, documentPaths: ds.map((d) => d.path).sort(), hub, manifestIssues: [...(manifest?.issues ?? []), ...missing], manifest: manifest ?? null };
   });
 
   const placeholderKeysByGroup = new Map<string, Set<string>>();

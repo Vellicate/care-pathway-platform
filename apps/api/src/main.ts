@@ -1,6 +1,6 @@
 import { InMemoryAuditLog, verifyChain } from '@care-pathway/audit';
 import { ConfigError, loadConfig } from '@care-pathway/config';
-import { PostgresAuditStore, PostgresDirectory, PostgresRecordStore, PostgresSessionStore, checkDatabase, createPool, describeConnectionString, type DatabaseHealth, type Pool } from '@care-pathway/adapters-postgres';
+import { PostgresAuditStore, PostgresDirectory, PostgresImportStore, PostgresObjectStore, PostgresRecordStore, PostgresSessionStore, checkDatabase, createPool, describeConnectionString, type DatabaseHealth, type Pool } from '@care-pathway/adapters-postgres';
 import { SessionService } from '@care-pathway/sessions';
 import { PRODUCTION_LIMITS, TEST_TIER_LIMITS, intakeInSandbox, networkIsolationAvailable } from '@care-pathway/zip-intake';
 import { existsSync } from 'node:fs';
@@ -101,8 +101,9 @@ if (pool) {
   const workerPath = process.env['INTAKE_WORKER_PATH'] ?? join(dirname(fileURLToPath(import.meta.url)), 'intake-worker.mjs');
   const limits = config.env === 'production' ? PRODUCTION_LIMITS : TEST_TIER_LIMITS;
   const intakeEnabled = existsSync(workerPath);
-  if (intakeEnabled) services = { ...services, intake: { maxBytes: limits.maxCompressedBytes, run: (zip, uploadName) => intakeInSandbox(zip, limits, { workerPath, isolateNetwork: true }, uploadName) } };
-  log('info', 'importer intake', { enabled: intakeEnabled, maxUploadMb: Math.round(limits.maxCompressedBytes / 1048576), networkIsolationAvailable: networkIsolationAvailable() });
+  if (intakeEnabled) services = { ...services, intake: { maxBytes: limits.maxCompressedBytes, profile: config.env === 'production' ? 'production' : 'test', run: (zip, uploadName) => intakeInSandbox(zip, limits, { workerPath, isolateNetwork: true }, uploadName) } };
+  if (intakeEnabled && config.pathwayContentStorage) services = { ...services, imports: { store: new PostgresImportStore(pool, config.dataMode, appRole), objects: new PostgresObjectStore(pool, config.dataMode, appRole) } };
+  log('info', 'importer intake', { enabled: intakeEnabled, maxUploadMb: Math.round(limits.maxCompressedBytes / 1048576), networkIsolationAvailable: networkIsolationAvailable(), storingImports: Boolean(services.imports) });
   log('info', 'protected routes enabled', { testLogin: config.testLoginEnabled, testClinicalScope: config.testClinicalScope });
 } else if (config.testLoginEnabled) {
   log('error', 'refusing to start: the test login needs a database (set APP_DATABASE_URL)');

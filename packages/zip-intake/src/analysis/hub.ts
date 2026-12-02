@@ -20,7 +20,7 @@ export interface HubDecision {
 
 const base = (p: string) => p.split('/').pop() ?? p;
 
-export function detectHub(pkg: { name: string; documents: readonly HubCandidate[]; manifestHub?: string }): HubDecision {
+export function detectHub(pkg: { name: string; documents: readonly HubCandidate[]; manifestHub?: string; kind?: 'pathway' | 'library' }): HubDecision {
   const docs = [...pkg.documents].sort((a, b) => b.links - a.links || a.path.localeCompare(b.path));
   const winner = docs[0] ?? null;
   const runnerUp = docs[1] ?? null;
@@ -35,9 +35,12 @@ export function detectHub(pkg: { name: string; documents: readonly HubCandidate[
     const hit = docs.filter((d) => fileKey(base(d.path)) === k);
     if (hit.length === 1) return mk('manifest', hit[0]!, false, 'The manifest names this file as the hub.');
     // A manifest that points at nothing (or at an ambiguous name) is a mistake to surface, not something to guess around.
-    const fallback = detectHub({ name: pkg.name, documents: pkg.documents });
+    const fallback = detectHub({ name: pkg.name, documents: pkg.documents, ...(pkg.kind ? { kind: pkg.kind } : {}) });
     return { ...fallback, needsConfirmation: true, reason: `The manifest names "${pkg.manifestHub}" as the hub, but ${hit.length === 0 ? 'no such file is in the package' : 'several files match'}. ${fallback.reason}` };
   }
+
+  // Decision D69: a manifest may declare the folder a shared library, which needs no hub even when a document links to others.
+  if (pkg.kind === 'library') return mk('library', null, false, 'The manifest declares this folder a shared library, so no hub is needed.');
 
   if (docs.length === 1) return mk('only_document', docs[0]!, false, 'The package has only one document, so it is the hub.');
 

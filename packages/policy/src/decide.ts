@@ -45,6 +45,14 @@ export function decide(subject: Subject, action: Action, resource: Resource, con
     case 'package.review':
       return has(subject, ...APPROVER_ROLES) ? allow() : deny('Only reviewers and the clinical owner may review a package.');
 
+    // Stored imports (the importer's checked uploads and the decisions recorded against them).
+    case 'import.read':
+      return has(subject, 'author', ...APPROVER_ROLES) ? allow() : deny('Only authors, reviewers and the clinical owner may read an import.');
+    case 'import.decide':
+      return has(subject, 'author', 'clinical_owner') ? allow() : deny('Only an author or the clinical owner may record an import decision.');
+    case 'import.decide.owner':
+      return has(subject, 'clinical_owner') ? allow() : deny('Only the clinical owner may decide section conflicts and duplicates.');
+
     case 'package.approve': {
       if (!has(subject, ...APPROVER_ROLES)) return deny('Only a reviewer or the clinical owner may approve a package.');
       if (resource.uploaderId !== undefined && resource.uploaderId === subject.userId) return deny('The uploader cannot approve their own package version.');

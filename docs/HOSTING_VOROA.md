@@ -185,6 +185,16 @@ Setting it up (after section 2C):
 
 Try it with `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-import.ps1` (service address, test-login secret, path to a ZIP). On Voroa the sandbox usually cannot isolate the network; the report says so (`network isolated: False`). The empty environment, memory and time limits still apply.
 
+## 2F. Stored imports (opt-in)
+
+With `ALLOW_PATHWAY_CONTENT_STORAGE=true` the service stores each accepted import's original ZIP and its report in the test database, and records the decisions people make about it (see `docs/IMPORTER.md`). This changes what the test database holds: it is otherwise **synthetic only**, and with storing enabled it also holds the owner's pathway documents (not patient data). Leave the variable unset to keep the dry-run check only. Storing needs migration 0005.
+
+To try it:
+1. In Voroa add `ALLOW_PATHWAY_CONTENT_STORAGE` = `true` (and `TEST_LOGIN_SECRET` if it is not set). Save.
+2. Run `scripts/voroa-db-setup.ps1` again (it applies migration 0005 and rotates the application password), paste the new address into `APP_DATABASE_URL`, and redeploy. The log line `importer intake` should say `"storingImports":true`.
+3. Run `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-imports.ps1` (service address, test-login secret, path to a ZIP). It stores the upload and lists what is left to decide. Running it again with the same ZIP returns the earlier import.
+4. When finished, delete `ALLOW_PATHWAY_CONTENT_STORAGE`, and delete `TEST_LOGIN_SECRET` and `TEST_CLINICAL_SCOPE` if you set them. Stored imports stay in the database; they are append-only and cannot be deleted from the service.
+
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.

@@ -22,18 +22,18 @@ describe('migrations', () => {
   it('apply once and are idempotent', async () => {
     expect(await migrate(db.pool)).toEqual([]);
     const r = await db.pool.query('SELECT version FROM cp.schema_migrations ORDER BY version');
-    expect(r.rows.map((x) => x.version)).toEqual(['0001', '0002', '0003', '0004']);
+    expect(r.rows.map((x) => x.version)).toEqual(['0001', '0002', '0003', '0004', '0005']);
   });
   it('refuse to continue if an applied migration was edited', async () => {
     const edited = MIGRATIONS.map((m) => ({ ...m, sql: m.sql + '\n-- edited' }));
     await expect(migrate(db.pool, edited)).rejects.toBeInstanceOf(MigrationChecksumError);
   });
   it('roll a failing migration back completely', async () => {
-    const bad = [...MIGRATIONS, { version: '0005', name: 'bad', sql: 'CREATE TABLE cp.half_done (id int); SELECT 1/0;' }];
+    const bad = [...MIGRATIONS, { version: '0006', name: 'bad', sql: 'CREATE TABLE cp.half_done (id int); SELECT 1/0;' }];
     await expect(migrate(db.pool, bad)).rejects.toThrow(/division by zero/);
     const t = await db.pool.query("SELECT to_regclass('cp.half_done') AS t");
     expect(t.rows[0].t).toBeNull();
-    const v = await db.pool.query("SELECT 1 FROM cp.schema_migrations WHERE version = '0005'");
+    const v = await db.pool.query("SELECT 1 FROM cp.schema_migrations WHERE version = '0006'");
     expect(v.rowCount).toBe(0);
   });
   it('force row-level security on every tenant table', async () => {

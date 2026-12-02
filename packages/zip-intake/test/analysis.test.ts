@@ -93,6 +93,11 @@ describe('other hub rules', () => {
     expect(r.reason).toMatch(/shared library/);
     expect(analyseUpload([doc('Checklists/A.docx'), doc('Checklists/B.docx')]).hubsNeedingConfirmation).toBe(0);
   });
+  it('lets a manifest declare a folder a shared library, even when a document links to others (D69)', () => {
+    const r = detectHub({ name: 'Annotation', kind: 'library', documents: [d('Annotation/Annotations list.docx', 56), d('Annotation/Nose.docx', 0)] });
+    expect(r).toMatchObject({ hub: null, rule: 'library', needsConfirmation: false });
+    expect(detectHub({ name: 'Annotation', kind: 'pathway', documents: [d('Annotation/Annotations list.docx', 56), d('Annotation/Nose.docx', 0)] })).toMatchObject({ rule: 'most_links', needsConfirmation: true });
+  });
   it('handles an empty package and several name matches', () => {
     expect(detectHub({ name: 'P', documents: [] })).toMatchObject({ rule: 'none', hub: null });
     const r = detectHub({ name: 'Pneumonia', documents: [d('Pneumonia/PNEUMONIA.docx', 5), d('Pneumonia/sub/Pneumonia copy.docx', 2)] });
@@ -160,7 +165,7 @@ describe('link resolution (nothing is ever followed)', () => {
     expect(r.links.toConfirm[0]).toMatchObject({ to: 'A/A.docx', note: 'the document links to its own file' });
   });
   it('shows declared placeholders as "not yet available" and does not let them block', () => {
-    const manifests = new Map<string, Manifest>([['Trauma', { placeholders: [{ target: "Bohler's angle", reason: 'not yet written' }], issues: [] }]]);
+    const manifests = new Map<string, Manifest>([['Trauma', { population: [], languages: [], sections: [], shared: [], sources: [], placeholders: [{ target: "Bohler's angle", reason: 'not yet written' }], issues: [] }]]);
     const r = analyseUpload([doc('Trauma/TRAUMA.docx', [{ kind: 'rel', target: '../Annotations/Bohler%27s%20angle.docx' }, { kind: 'rel', target: 'Other.docx' }]), doc('Trauma/Treatment.docx')], { manifests });
     expect(r.links.counts).toMatchObject({ placeholder: 1, unresolved: 1 });
     expect(r.links.blockers).toBe(1);
@@ -190,6 +195,29 @@ describe('manifest files', () => {
     expect(read('[1,2]').problem).toMatch(/one JSON object/);
     expect(read('"text"').problem).toMatch(/one JSON object/);
     expect(readManifest(Buffer.alloc(300 * 1024, 32)).problem).toMatch(/larger than allowed/);
+  });
+  it('reads every field of the DP-06 list (decision D69)', () => {
+    const m = read({
+      kind: 'library', category: 'annotation', title: 'Annotation library', hub: 'Annotations list.docx', owner: 'Clinical owner', second_reviewer: 'Second reviewer', version: '1.2', effective_date: '2026-12-01',
+      population: ['adult', 'paediatric'], languages: ['en'], sections: ['Nose.docx', 'Face.docx'], shared: ['Monitor', { section: 'Monitor', variation: 'COHB' }],
+      placeholders: [{ target: 'Other observations', reason: 'to be written' }], sources: [{ source: 'Guideline X', version: '2020', licence: 'CC BY 4.0' }],
+    }).manifest!;
+    expect(m).toMatchObject({ kind: 'library', category: 'annotation', title: 'Annotation library', hub: 'Annotations list.docx', owner: 'Clinical owner', secondReviewer: 'Second reviewer', version: '1.2', effectiveDate: '2026-12-01', issues: [] });
+    expect(m.population).toEqual(['adult', 'paediatric']);
+    expect(m.sections).toEqual(['Nose.docx', 'Face.docx']);
+    expect(m.shared).toEqual([{ section: 'Monitor' }, { section: 'Monitor', variation: 'COHB' }]);
+    expect(m.sources).toEqual([{ source: 'Guideline X', version: '2020', licence: 'CC BY 4.0' }]);
+  });
+  it('reports bad values as issues and ignores them', () => {
+    const m = read({ kind: 'both', effective_date: '2026-13-45', population: 'adult', languages: [5], sections: 'x', shared: [{}], sources: [{ source: 'S' }, 'text'], version: 7 }).manifest!;
+    expect(m.kind).toBeUndefined();
+    expect(m.effectiveDate).toBeUndefined();
+    expect(m.issues.join(' | ')).toMatch(/"kind" should be "pathway" or "library"/);
+    expect(m.issues.join(' | ')).toMatch(/real date written YYYY-MM-DD/);
+    expect(m.issues.join(' | ')).toMatch(/"population" should be a list/);
+    expect(m.issues.join(' | ')).toMatch(/needs both a version and a licence/);
+    expect(m.issues.join(' | ')).toMatch(/"version" should be text/);
+    expect(m.sources).toEqual([{ source: 'S', version: '', licence: '' }]);
   });
   it('is safe against a "__proto__" trick and a byte-order mark', () => {
     const m = readManifest(Buffer.from('\uFEFF{"__proto__":{"hub":"evil.docx"},"hub":"good.docx"}')).manifest!;
@@ -222,6 +250,16 @@ describe('in the importer pipeline', () => {
     expect(r.refusals[0]).toMatchObject({ code: 'MANIFEST_INVALID' });
     expect(r.refusals[0]!.message).toMatch(/Pack\/manifest.json/);
     expect(r.analysis).toBeUndefined();
+  });
+  it('applies kind "library" from manifest.json in the package folder, and checks the section list against the files', () => {
+    const hub = withLinks([{ id: 'rId1', target: 'Nose.docx' }], p(t('index ') + link('rId1', 'Nose')));
+    const r = run({ 'Annotation/Annotations list.docx': hub, 'Annotation/Nose.docx': docx(p(t('n'))), 'Annotation/manifest.json': Buffer.from(JSON.stringify({ kind: 'library', sections: ['Nose.docx', 'Gone.docx'] })) });
+    expect(r.accepted).toBe(true);
+    const pk = r.analysis!.packages[0]!;
+    expect(pk.hub).toMatchObject({ rule: 'library', needsConfirmation: false });
+    expect(r.analysis!.hubsNeedingConfirmation).toBe(0);
+    expect(pk.manifestIssues).toEqual(['The manifest lists "Gone.docx" as a section, but no such file is in the package.']);
+    expect(pk.manifest!.kind).toBe('library');
   });
   it('names files at the top of the ZIP after the upload', () => {
     const r = run({ 'Asthma.docx': docx(p(t('a'))), 'Other.docx': docx(p(t('b'))) }, 'Asthma.zip');

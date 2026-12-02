@@ -67,3 +67,21 @@ The synthetic-data test tier runs on Voroa with the limited application login (`
 | D62 | **Shared-library folders such as the checklists need no hub** (clinical owner). Implemented as: a folder where no document links to another is a shared library, with no hub and no question. Whether a library that has an index document (Annotation, Examinations) needs a hub is not yet decided |
 
 The product owner also reported on 2 Dec 2026 that the other importer decision groups (the importer limits and email-file policy, the placeholder declarations and Elbow Lt and Elbow Rt mapping, and the carried-over items including the interim GitHub rule) are resolved. The outcomes have not been given and are not recorded here; see `docs/OPEN_DECISIONS.md`.
+
+## Update 2 Dec 2026: decisions from the marked-up register
+
+| ID | Decision | From |
+|---|---|---|
+| D63 | Importer limits **accepted as proposed** (DP-04 section 3.1), including the picture and XML limits: 10 MB a picture, 10,000 pixels a side, 40 megapixels | B1, DQ-08 |
+| D64 | **Email files are refused** (`.eml`, `.msg`) | B2 |
+| D65 | The interim GitHub rule of D59 is **accepted**: development stays on GitHub only while the repository holds nothing but code, documents and obviously synthetic fixtures; moving to India-controlled hosting is a condition of the real-data gate and any pilot | B3 |
+| D66 | **Placeholders:** the 14th placeholder document is "Other observations"; it will not be in the uploaded ZIP. For the annotation list: "Lateral and Medial are applicable to both Elbow Lt, Elbow Rt". The importer does not yet map those two links; the exact side mapping of each drawing is to be confirmed before it does | B4 |
+| D67 | The importer's **section proposals are approved**: Monitor (base of six fields, extension COHB, a bilateral variant), Symptoms, Examination of the back, References; the four mirrored-drawing duplicates; the four drawing-versus-form names kept apart | B5 |
+| D68 | **Imports are stored in PostgreSQL** as the test tier's stand-in, behind a storage port so the store can move | C1 |
+| D69 | The manifest gets a **`kind` field** (`pathway` or `library`; a library needs no hub even when it has an index document), and **every field of the DP-06 list is read** | C3, C4 |
+| D70 | Authentication defaults confirmed (DQ-10): device-bound passkeys for approvers and administrators, no SMS for them. The other D35 details are still open | C7 |
+| D71 | The **stand-in clinical scope** (the substitute for the scope-of-practice matrix) is **allowed in test mode**, which is how it is built; the configuration refuses it in production or with real data | C9 |
+| D72 | The **second administrator** of the Voroa workspace is named; the address is kept in the company's account records, not in this repository | D9 |
+| D73 | The owner states that the GitHub account belongs to the organisation Vellicate Technologies. A company-owned *user* account still has no teams and no second owner; whether an organisation is wanted for those is to be confirmed | E |
+
+Items marked "Agree" in the register without an answer to the question (C2 who may upload and approve packages, C5 the definition of advice inside a Yes label, C8 platform and hardware) are **not** treated as decided. C6 is an action: the Wound and Unconscious patient documents are to be supplied as a ZIP. See `docs/OPEN_DECISIONS.md`.

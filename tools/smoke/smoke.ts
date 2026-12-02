@@ -63,7 +63,7 @@ async function protectedRoutes(appUrl: string): Promise<void> {
   try { await seedSynthetic(seedPool, 'care_app'); } finally { await seedPool.end(); }
   const secret = randomBytes(24).toString('hex');
   const port = 19_000 + Math.floor(Math.random() * 900);
-  const child = spawn(process.execPath, [BUNDLE], { env: { PATH: process.env['PATH'] ?? '', APP_ENV: 'test', PORT: String(port), APP_DATABASE_URL: appUrl, TEST_LOGIN_SECRET: secret, TEST_CLINICAL_SCOPE: 'true' }, stdio: 'ignore' });
+  const child = spawn(process.execPath, [BUNDLE], { env: { PATH: process.env['PATH'] ?? '', APP_ENV: 'test', PORT: String(port), APP_DATABASE_URL: appUrl, TEST_LOGIN_SECRET: secret, TEST_CLINICAL_SCOPE: 'true', ALLOW_PATHWAY_CONTENT_STORAGE: 'true' }, stdio: 'ignore' });
   const admin = SYNTHETIC_USERS.find((u) => u.role === 'administrator' && u.tenantId === SYNTHETIC_TENANT_A)!;
   const j = async (method: string, path: string, headers: Record<string, string> = {}, body?: unknown) => {
     const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
@@ -115,6 +115,28 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const evilCodes = Array.isArray(evil.body?.['refusals']) ? evil.body['refusals'].map((r: { code: string }) => r.code).sort().join(',') : '';
     check('importer: a hostile package is refused with plain reasons', evil.status === 200 && evil.body?.['accepted'] === false && evilCodes === 'EMAIL_FILE,PATH_ESCAPE', evilCodes);
     check('importer: a clinician may not use it', (await up(String(cl.body?.['accessToken'] ?? ''), makeZip([{ name: 'a.docx', data: makeDocx() }]))).status === 403);
+
+    // Stored imports on the built service, with the real sandbox and the real database stores.
+    const store = async (token: string, body: Buffer, name: string) => {
+      const r = await fetch(`http://127.0.0.1:${port}/v0/imports`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/zip', 'x-upload-name': name }, body: body as BodyInit });
+      return { status: r.status, body: (await r.json().catch(() => null)) as Record<string, any> | null };
+    };
+    const zipA = makeZip([{ name: 'Trauma/TRAUMA.docx', data: makeDocx() }, { name: 'Trauma/Treatment.docx', data: makeDocx([{ name: 'word/media/extra.xml' }]) }]);
+    const s1 = await store(at, zipA, 'Trauma.zip');
+    check('imports: an accepted upload is stored with its original', s1.status === 201 && s1.body?.['import']?.status === 'accepted' && s1.body['import'].objectStored === true, JSON.stringify(s1.body).slice(0, 200));
+    const s2 = await store(at, zipA, 'Trauma.zip');
+    check('imports: identical bytes return the same record', s2.status === 200 && s2.body?.['existing'] === true && s2.body['import'].id === s1.body?.['import']?.id, String(s2.status));
+    const s3 = await store(at, makeZip([{ name: '../escape.docx', data: makeDocx() }]), 'bad.zip');
+    check('imports: a refused upload is recorded as a report only', s3.status === 201 && s3.body?.['import']?.status === 'refused' && s3.body['import'].objectStored === false, JSON.stringify(s3.body).slice(0, 200));
+    const listed = await fetch(`http://127.0.0.1:${port}/v0/imports`, { headers: { authorization: `Bearer ${at}` } });
+    const listBody = (await listed.json()) as { imports?: { id: string }[] };
+    check('imports: the author can list and read them', listed.status === 200 && (listBody.imports?.length ?? 0) === 2);
+    const detail = await fetch(`http://127.0.0.1:${port}/v0/imports/${String(s1.body?.['import']?.id)}`, { headers: { authorization: `Bearer ${at}` } });
+    const detailBody = (await detail.json()) as { progress?: { ready?: boolean }; report?: { analysis?: unknown } };
+    check('imports: the stored report and its progress read back', detail.status === 200 && detailBody.report?.analysis !== undefined && typeof detailBody.progress?.ready === 'boolean');
+    const dec = await fetch(`http://127.0.0.1:${port}/v0/imports/${String(s3.body?.['import']?.id)}/decisions`, { method: 'POST', headers: { authorization: `Bearer ${at}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'library', subject: 'x', choice: { kind: 'library' } }) });
+    check('imports: no decision can be recorded on a refused import', dec.status === 409, String(dec.status));
+    check('imports: a clinician may not store or read imports', (await store(String(cl.body?.['accessToken'] ?? ''), zipA, 'x.zip')).status === 403);
   } finally { child.kill('SIGTERM'); }
 }
 

@@ -1,6 +1,6 @@
 # ZIP importer: safe intake (stages 1 to 3 of DP-04)
 
-**Status (2 Dec 2026):** stages 1 to 8 are built and tested: intake checks, safe extraction, the sandbox, a strict XML reader, reading each Word file into the canonical form with provenance and a content hash, hub detection, link resolution, and the shared library with variants. Nothing is stored yet: an upload is checked, reported on, and discarded ("dry run"). Proposals are only proposals, because there is nowhere yet to record the author's decisions. Candidate rules, the review workflow and release (stages 9 to 13) are later.
+**Status (2 Dec 2026):** stages 1 to 8 are built and tested: intake checks, safe extraction, the sandbox, a strict XML reader, reading each Word file into the canonical form with provenance and a content hash, hub detection, link resolution, and the shared library with variants. **Imports can now be stored and decided on** (below). The dry-run check (`/v0/imports/check`) still stores nothing. Candidate rules, the review workflow and release (stages 9 to 13) are later.
 
 ## What it does
 
@@ -68,6 +68,27 @@ One finding about the real files: in the annotation documents, the compatibility
 
 **Two findings.** (1) In the delivered layout only 186 of 211 relative links resolve by path: the authors wrote them in their own folder arrangement (`facial trauma/eye.docx` is now `Trauma/EYE.docx`), so the design's "all relative links resolve" describes the re-packaged corpus; the name-matching proposals cover the difference. (2) The design's hub link counts count only hyperlink elements; the reader also reads links written as field codes, so three counts are one higher (Headache hub 16 against 15, Carbon monoxide 18 against 17, a References document 8 against 7). Winners and margins are unchanged.
 
+## Stored imports and decisions (decision D68)
+
+Storing is **opt-in**: the service stores imports only when `ALLOW_PATHWAY_CONTENT_STORAGE=true`, because it keeps the owner's pathway documents (not patient data) in the database. PostgreSQL is the test tier's stand-in, behind an `ObjectStore` and an `ImportStore` port so the store can move to the production platform.
+
+- **What is kept.** An **import job**: the checked upload's report, who uploaded it and when, the importer version and the limits used. The **original ZIP** is kept only for an **accepted** upload (content-addressed, per tenant); a **refused** upload keeps its report only, so a hostile file is never retained. A **failed check** (a sandbox timeout or crash) is never stored, so the same bytes can be tried again. Jobs, originals and decisions are **append-only** (no update, delete or truncate, even for a superuser), tenant-isolated by row-level security, with tenant-aware foreign keys.
+- **Identical bytes give the same import** (AT-15): the same bytes, importer version and limits return the stored import and are not checked again. A new importer version, or different bytes, is a new import.
+- **Decisions** are recorded append-only with who and when; the **latest decision on a subject stands** and earlier ones stay in the history. A decision is checked against the report: one about a package, link, section or duplicate that is not in it is refused. The kinds: **hub** (confirm a hub, or declare the folder a library), **link** (confirm or choose a target document, or declare a placeholder with a reason), **conflict** (adopt the proposal, choose a base, or keep the versions separate; extension names may be given), **duplicate** (the same section or not), **library** (declare a folder a library or a pathway).
+- **Progress.** The report's open items (hubs to confirm, links proposed, ambiguous or unresolved, section conflicts, duplicates) minus what has been decided. An import is **ready** when none is left. Nothing can be decided on a refused import.
+- **Who.** Upload: authors and the clinical owner. Read: authors, reviewers and the clinical owner. Decide hubs, links and library declarations: authors and the clinical owner. Decide section conflicts and duplicates: **only the clinical owner**. (Built on the existing roles; who may upload and approve is still an open question, C2 in the register.)
+- **Audit.** Every upload, repeat upload and decision is audited with identifiers only; file names, subjects and choices never go into the audit log.
+
+| Route | Purpose |
+|---|---|
+| `POST /v0/imports` | Check and store an upload (body: the ZIP; header `X-Upload-Name`) |
+| `GET /v0/imports` | List stored imports with their progress |
+| `GET /v0/imports/{id}` | The stored report, the progress, the open items and the current decisions |
+| `POST /v0/imports/{id}/decisions` | Record a decision |
+| `GET /v0/imports/{id}/decisions` | The full history of decisions |
+
+Try it on the test environment with `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-imports.ps1` (see `docs/HOSTING_VOROA.md`, section 2F).
+
 ## Shared library and variants (stage 8)
 
 A section's identity is its package or library, its path and its **content hash**; a file name alone never identifies content. Across the upload (set-aside material left out) the report classifies:
@@ -113,15 +134,6 @@ To import the whole corpus, remove the seven `.eml` files (they are email wrappe
 - **Your own computer:** `npm run intake -- "C:\path\to\package.zip"` (builds first, then checks in the sandboxed process). Exit status tells success or refusal. `--limits production` uses the production limits.
 - **The test environment:** `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-import.ps1` (service address, test-login secret, ZIP path). It signs in as a synthetic author and calls `POST /v0/imports/check`. Only users with permission `package.upload` (author, clinical owner) may use it; each check is audited with a short hash only.
 
-## Decisions and confirmations needed
+## Decisions and confirmations
 
-| # | Item | Owner |
-|---|---|---|
-| 1 | Confirm the production limits, the two implementation details above, and the XML and picture limits (10 MB and 10,000 pixels a side) | Security lead |
-| 5 | Decide the four real conflicts (Monitor, Symptoms, Examination of the back, References), approve or change the proposed bases and extension names, confirm the four mirrored-drawing duplicates and the four drawing-versus-form names | Clinical owner |
-| 8 | Say what counts as "advice inside a Yes label" (AT-06) so the warning can be built | Clinical owner |
-| 6 | ~~Manifest file name and place~~ **Decided (D61): `manifest.json`, one in each package folder.** Still open: confirm which fields are read (DP-06 section 4 lists 13; the importer reads `hub`, `category`, `title` and `placeholders` so far) and whether a library with an index document may declare itself a library | Security lead |
-| 7 | Declare the placeholder documents (the 13 listed above, plus the Wound folders' links) with reasons, and map Elbow Lt and Elbow Rt to the lateral and medial drawings | Dr. Suresh's Team |
-| 2 | Confirm that email files are refused outright (the delivered corpus contains seven) and how authors should supply attachments | Product owner, Dr. Suresh's Team |
-| 3 | Production sandbox: read-only root, disk quota and no-network policy come from the chosen platform (ADR-028) | Platform operations |
-| 4 | Where the original upload is kept (object storage port, encryption, retention) before stage 4 | Architecture lead |
+Decisions already made are in `docs/DECISIONS.md` (D61 to D73); what is still open is in `docs/OPEN_DECISIONS.md`. The ones that touch the importer: who may upload and approve packages (C2); the definition of "advice inside a Yes label" (C5); the exact mapping of the Elbow Lt and Elbow Rt links (N2); whether earlier decisions carry over when a package is imported again with changes (N3); whether keeping pathway documents in the test database is acceptable (N1); and the production controls for the sandbox (D7: read-only root, disk quota, no network).

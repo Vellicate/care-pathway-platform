@@ -21,6 +21,10 @@ PostgreSQL is the canonical database in every environment (decision D29). Target
 
 `patient` (registry), `care_relationship` (who may see whom) and `patient_event` (the history) are tenant-scoped with forced row-level security and tenant-aware foreign keys. `patient` and `patient_event` cannot be updated, deleted or truncated (triggers, even for a superuser); the application role can only read and insert. Each patient's events form a hash chain (`previous_hash`, `hash`), appends are serialised per patient with an advisory lock, and the store refuses to extend a history that no longer verifies. The data-mode guard now also checks that a row's synthetic flag **matches its tenant's**, so a real-mode session cannot write real rows into a synthetic tenant or the reverse.
 
+## Stored imports (migration 0005)
+
+`import_object` (the original upload, only for accepted uploads, content-addressed), `import_job` (the checked upload's report; one per set of identical bytes, importer version and limits) and `import_decision` (what people decide, in order, with who and when) are tenant-scoped with forced row-level security, tenant-aware foreign keys, and **no way to update, delete or truncate** (triggers, even for a superuser, including a cascading truncate); the application role can only read and insert. They hold pathway documents, which are not patient data, so the patient data-mode guard does not apply to them; storing is opt-in in the service.
+
 ## How the application uses it
 
 All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appRole }, fn)`. It opens a transaction, switches to the unprivileged role, and sets the tenant and data-mode context for that transaction only, so nothing leaks to the next user of a pooled connection.
