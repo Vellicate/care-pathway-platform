@@ -35,6 +35,10 @@ console.log(`Limits:   ${limitsName}   (${how})`);
 console.log(`Contents: ${report.counts.entries} entries, ${report.counts.files} files; ${report.counts.accepted} would be imported, ${report.counts.ignored} ignored`);
 console.log('');
 if (report.accepted) console.log('RESULT: ACCEPTED. This upload passes the safety checks.');
+if (report.accepted && report.documents && report.documents.length > 0) {
+  const t = report.documents.reduce((a, d) => ({ dd: a.dd + d.stats.dropdowns + d.stats.lateralitySelectors, tf: a.tf + d.stats.textFields, links: a.links + d.stats.links.relative + d.stats.links.absolute + d.stats.links.anchor + d.stats.links.external, img: a.img + d.stats.images }), { dd: 0, tf: 0, links: 0, img: 0 });
+  console.log(`          The ${report.documents.length} Word file(s) were read: ${t.dd} dropdowns, ${t.tf} text fields, ${t.links} links, ${t.img} pictures.`);
+}
 else console.log(`RESULT: REFUSED. ${report.refusals.length} problem(s) to fix before this can be imported.`);
 const list = (title: string, items: { message: string }[]) => {
   if (items.length === 0) return;

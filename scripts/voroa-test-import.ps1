@@ -52,7 +52,15 @@ Write-Host ("SHA-256:  " + $j.sha256)
 Write-Host ("Contents: {0} entries, {1} files; {2} would be imported, {3} ignored" -f $j.counts.entries, $j.counts.files, $j.counts.accepted, $j.counts.ignored)
 Write-Host ("Sandbox:  {0} ms, network isolated: {1}" -f $j.sandbox.durationMs, $j.sandbox.networkIsolated)
 Write-Host ""
-if ($j.accepted) { Write-Host "RESULT: ACCEPTED. This upload passes the safety checks." -ForegroundColor Green }
+if ($j.accepted) {
+  Write-Host "RESULT: ACCEPTED. This upload passes the safety checks." -ForegroundColor Green
+  if ($j.documents) {
+    $docs = @($j.documents)
+    $dd = 0; $tfc = 0; $ln = 0; $im = 0
+    foreach ($d in $docs) { $dd += $d.stats.dropdowns + $d.stats.lateralitySelectors; $tfc += $d.stats.textFields; $ln += $d.stats.links.relative + $d.stats.links.absolute + $d.stats.links.anchor + $d.stats.links.external; $im += $d.stats.images }
+    Write-Host ("          The {0} Word file(s) were read: {1} dropdowns, {2} text fields, {3} links, {4} pictures." -f $docs.Count, $dd, $tfc, $ln, $im)
+  }
+}
 else { Write-Host ("RESULT: REFUSED. {0} problem(s) to fix before this can be imported." -f @($j.refusals).Count) -ForegroundColor Red }
 function ShowList($title, $items) {
   $items = @($items)

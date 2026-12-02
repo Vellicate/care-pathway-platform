@@ -25,7 +25,8 @@
     "start": "node apps/api/dist/main.mjs",
     "db:setup": "tsx tools/db/setup.ts",
     "intake": "node tools/build/build.mjs && tsx tools/intake/cli.ts",
-    "lockcheck": "npm ci --dry-run --ignore-scripts"
+    "lockcheck": "npm ci --dry-run --ignore-scripts",
+    "corpus": "tsx tools/corpus/report.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

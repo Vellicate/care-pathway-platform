@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { DocumentSummary } from './canonical/types.js';
 import { RATIO_FLOOR_BYTES, nestedLimits, type IntakeLimits } from './limits.js';
 import { checkName, duplicateKey, printable } from './names.js';
 import { ZipFormatError, readCentralDirectory, readEntryData, type ZipEntry } from './zip.js';
@@ -7,7 +8,7 @@ export type IssueCode =
   | 'NOT_A_ZIP' | 'ZIP64' | 'CORRUPT' | 'ENCRYPTED' | 'UNSUPPORTED_METHOD' | 'OVERLAP' | 'SIZE_MISMATCH' | 'TOO_MANY_ENTRIES'
   | 'TOO_LARGE_COMPRESSED' | 'TOO_LARGE_UNCOMPRESSED' | 'FILE_TOO_LARGE' | 'RATIO_TOO_HIGH' | 'TOO_DEEP' | 'PATH_TOO_LONG' | 'PATH_ESCAPE' | 'BAD_NAME'
   | 'SPECIAL_FILE' | 'EMAIL_FILE' | 'NESTED_ARCHIVE' | 'NESTED_DIFFERENT' | 'ARCHIVE_TYPE' | 'FILE_TYPE' | 'MACRO_FORMAT' | 'LEGACY_FORMAT' | 'DUPLICATE_NAME'
-  | 'NOT_A_DOCX' | 'DOCX_ACTIVE_CONTENT' | 'DOCX_CORRUPT' | 'SANDBOX_FAILED'
+  | 'NOT_A_DOCX' | 'DOCX_ACTIVE_CONTENT' | 'DOCX_CORRUPT' | 'XML_REFUSED' | 'IMAGE_REFUSED' | 'SANDBOX_FAILED'
   | 'IGNORED_JUNK' | 'IGNORED_LOCK_FILE' | 'RENAMED' | 'NESTED_DROPPED';
 
 export interface Issue { readonly code: IssueCode; readonly entry?: string; readonly message: string }
@@ -21,6 +22,8 @@ export interface IntakeReport {
   ignored: Issue[];
   notes: Issue[];
   files: AcceptedFile[];
+  /** Per Word file: content hash and counts, once the files have been read (stage 4). Absent until then. */
+  documents?: DocumentSummary[];
 }
 export interface AcceptedEntry { readonly entry: ZipEntry; readonly safe: string }
 
