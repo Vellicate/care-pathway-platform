@@ -3,7 +3,7 @@
 IDs in brackets (D, DQ, K, HAZ) point to the design pack and the decision record. **"Default applies"** means the 22 November approval of the DP-11 recommended defaults already settles it.
 
 ## A. Decided (recorded in `docs/DECISIONS.md`)
-D61 manifest.json, one per package folder. D62 shared-library folders need no hub. D63 importer limits accepted. D64 email files refused. D65 interim GitHub rule accepted. D66 placeholders (the 14th is "Other observations"; Lateral and Medial apply to both Elbow Lt and Elbow Rt). D67 section proposals approved. D68 imports stored in PostgreSQL behind a port. D69 manifest `kind` field and all fields read. D70 passkey defaults. D71 stand-in scope allowed in test mode. D72 second Voroa administrator named. D73 the GitHub account is the company's.
+D74 storing imports switched on in the test tier (N1 settled by the owner's action). D61 manifest.json, one per package folder. D62 shared-library folders need no hub. D63 importer limits accepted. D64 email files refused. D65 interim GitHub rule accepted. D66 placeholders (the 14th is "Other observations"; Lateral and Medial apply to both Elbow Lt and Elbow Rt). D67 section proposals approved. D68 imports stored in PostgreSQL behind a port. D69 manifest `kind` field and all fields read. D70 passkey defaults. D71 stand-in scope allowed in test mode. D72 second Voroa administrator named. D73 the GitHub account is the company's.
 
 ## B. Answered "Agree" without answering the question, so still open
 | # | Decision or input | Owner | Blocks | Note |
@@ -16,10 +16,20 @@ D61 manifest.json, one per package folder. D62 shared-library folders need no hu
 ## C. New questions from the storage build
 | # | Question | Owner | Note |
 |---|---|---|---|
-| N1 | Storing imports keeps the owner's **pathway documents** (not patient data) in the Voroa test database, which is otherwise synthetic only (D4). Is that acceptable? Storing is off unless `ALLOW_PATHWAY_CONTENT_STORAGE=true` is set | Product owner, counsel | The unapproved corpus has unknown sources and licences (D51), and Voroa is a test tier |
+| N1 | ~~Is keeping pathway documents in the Voroa test database acceptable?~~ **Settled by your action (D74)**: you switched storing on and reported it working | Product owner | Done |
 | N2 | The exact mapping of the "Elbow Lt" and "Elbow Rt" links: which drawings does each open (D66)? | Dr. Suresh's Team | Needed before the importer can map them |
 | N3 | When a package is imported again with changes, do earlier decisions carry over? | Dr. Suresh's Team | Built so that identical bytes return the same import and any change is a new import with fresh decisions |
-| N4 | Wound and Unconscious patient folders as `.docx` in a ZIP (C6) | Dr. Suresh's Team | You said you will supply them |
+| N4 | ~~Wound and Unconscious patient folders as `.docx`~~ **Already supplied**: the small ZIP of 19 November holds them (17 Word files) and reproduces the design's counts (see `docs/IMPORTER.md`). I had overlooked it. The new `unconsciouspatient.zip` can be checked the same way | | Done |
+| N5 | Which of the 14 documents with no match is "Other observations" (D66)? None of the 14 is named that. Is it a fifteenth, or linked under another name? | Dr. Suresh's Team | The design expects 14 placeholders |
+
+## C2. New questions from the first screen
+| # | Question | Owner | Note |
+|---|---|---|---|
+| S1 | Please try the screen at `/ui` as the author and as the clinical owner and tell me what is confusing, missing or in the wrong order. The wording, the order of items and the amount on one page are first guesses | Dr. Suresh's Team, authors | I checked it in a real browser against the accessibility checker, but only people who will use it can judge it |
+| S2 | Hindi (D8 puts English and Hindi in scope): should this screen also be available in Hindi, and who reviews the translation? | Product owner | English only for now |
+| S3 | Uploading from the screen (today the upload is by the test script) | Product owner | Not built; it needs a safe file-upload form |
+| S4 | The human-factors lead's name (D54, DQ-05) and an accessibility audit by an outside auditor (DQ-14) before this is used beyond testing | Dr. Suresh's Team, product owner | Automated checks pass; an audit with real assistive technology is a separate step |
+| S5 | The test sign-in must be replaced by the real sign-in (passkeys, D70) before anyone but testers uses a screen | Security lead | Part of C7 |
 
 ## D. Hosting and sovereignty (ADR-028), all still open except D9
 | # | Decision or input | Owner | Note |

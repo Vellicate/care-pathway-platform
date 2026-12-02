@@ -84,4 +84,12 @@ The product owner also reported on 2 Dec 2026 that the other importer decision g
 | D72 | The **second administrator** of the Voroa workspace is named; the address is kept in the company's account records, not in this repository | D9 |
 | D73 | The owner states that the GitHub account belongs to the organisation Vellicate Technologies. A company-owned *user* account still has no teams and no second owner; whether an organisation is wanted for those is to be confirmed | E |
 
-Items marked "Agree" in the register without an answer to the question (C2 who may upload and approve packages, C5 the definition of advice inside a Yes label, C8 platform and hardware) are **not** treated as decided. C6 is an action: the Wound and Unconscious patient documents are to be supplied as a ZIP. See `docs/OPEN_DECISIONS.md`.
+Items marked "Agree" in the register without an answer to the question (C2 who may upload and approve packages, C5 the definition of advice inside a Yes label, C8 platform and hardware) are **not** treated as decided. C6 (the Wound and Unconscious patient documents as a ZIP) turned out to be already supplied: a separate ZIP of 19 November holds them. See `docs/OPEN_DECISIONS.md`.
+
+## Update 2 Dec 2026: stored imports switched on, and the first screen
+
+| ID | Decision | From |
+|---|---|---|
+| D74 | **Storing imports is switched on in the Voroa test tier.** The owner enabled `ALLOW_PATHWAY_CONTENT_STORAGE`, ran the database setup and reported on 2 Dec 2026 that storing works. This settles question N1: the test database now also holds the owner's pathway documents (not patient data) | Owner's action |
+
+The first review screen (`/ui`) was built in the same session: server-rendered pages with no JavaScript, the test sign-in only, checked in a real browser (axe-core: no violations on any page; keyboard order, a phone width and 200% text all checked). It is a first version for the author and the clinical owner to try, not a design that has been through the human-factors review.

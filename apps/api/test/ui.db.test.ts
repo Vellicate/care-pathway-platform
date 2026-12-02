@@ -1,0 +1,74 @@
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { InMemoryAuditLog, verifyChain } from '@care-pathway/audit';
+import {
+  PostgresAuditStore, PostgresDirectory, PostgresImportStore, PostgresObjectStore, PostgresSessionStore, SYNTHETIC_TENANT_A, SYNTHETIC_USERS, migrate, provisionAppRole, seedSynthetic,
+} from '@care-pathway/adapters-postgres';
+import { loadConfig } from '@care-pathway/config';
+import { SessionService } from '@care-pathway/sessions';
+import { createApp } from '../src/server.js';
+import type { ApiServices } from '../src/services.js';
+import { UI_TENANT, UI_USERS } from '../src/ui/users.js';
+import { createTestDb, type TestDb } from '../../../packages/adapters-postgres/test/support.js';
+import { scenario } from './fixtures/import-scenario.js';
+
+// The screens on the real database stores, with the real seeded synthetic people.
+const SECRET = 'B'.repeat(32);
+const ctxFor = (tenantId: string) => ({ tenantId, dataMode: 'synthetic' as const, appRole: 'care_app' });
+let db: TestDb; let base = ''; let closeServer: () => Promise<void>; let importId = '';
+
+beforeAll(async () => {
+  db = await createTestDb();
+  await provisionAppRole(db.pool); await migrate(db.pool); await seedSynthetic(db.pool, 'care_app');
+  const auditStore = new PostgresAuditStore(db.pool);
+  const store = new PostgresImportStore(db.pool, 'synthetic', 'care_app');
+  const services: ApiServices = {
+    sessions: new SessionService(new PostgresSessionStore(db.pool, 'synthetic', 'care_app')),
+    directory: new PostgresDirectory(db.pool, 'synthetic', 'care_app'),
+    audit: { append: (t, i) => auditStore.append(ctxFor(t), i), recent: async (t, limit) => { const all = await auditStore.events(ctxFor(t)); return { events: all.slice(-limit), chainOk: verifyChain(all).ok }; } },
+    imports: { store, objects: new PostgresObjectStore(db.pool, 'synthetic', 'care_app') },
+    testLoginSecret: SECRET,
+  };
+  importId = (await store.create(SYNTHETIC_TENANT_A, { uploadedBy: UI_USERS[0]!.userId, uploadName: 'On PostgreSQL', sha256: 'e'.repeat(64), sizeBytes: 1, status: 'accepted', importerVersion: 'v1', limitsProfile: 'test', objectStored: true, report: scenario('e'.repeat(64)) })).id;
+  const server = createApp(loadConfig({ APP_ENV: 'test', TEST_LOGIN_SECRET: SECRET }), new InMemoryAuditLog(), async () => null, {}, services);
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  closeServer = () => new Promise<void>((r) => server.close(() => r()));
+});
+afterAll(async () => { await closeServer(); await db.drop(); });
+
+const jarOf = (r: Response) => Object.fromEntries(r.headers.getSetCookie().map((c) => { const kv = c.split(';')[0]!; const i = kv.indexOf('='); return [kv.slice(0, i), kv.slice(i + 1)]; }));
+const hdr = (jar: Record<string, string>) => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
+
+describe('the screens on PostgreSQL', () => {
+  it('offers exactly the people who are seeded, with the roles the screen says', () => {
+    for (const u of UI_USERS) {
+      const seeded = SYNTHETIC_USERS.find((x) => x.id === u.userId)!;
+      expect(seeded, u.key).toBeDefined();
+      expect(seeded.role).toBe(u.key);
+      expect(seeded.tenantId).toBe(UI_TENANT);
+    }
+  });
+  it('signs a seeded author in, lists the import, shows its review page and records a decision that is stored in the database', async () => {
+    const signin = await fetch(`${base}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base }, body: new URLSearchParams({ who: 'author', secret: SECRET }) });
+    expect(signin.status).toBe(303);
+    const jar = jarOf(signin);
+    const list = await (await fetch(`${base}/ui/imports`, { headers: { cookie: hdr(jar) } })).text();
+    expect(list).toContain('On PostgreSQL');
+    const page = await (await fetch(`${base}/ui/imports/${importId}`, { headers: { cookie: hdr(jar) } })).text();
+    expect(page).toContain('0 of 7 decided');
+    const csrf = /name="_csrf" value="([0-9a-f]+)"/.exec(page)![1]!;
+    const saved = await fetch(`${base}/ui/imports/${importId}/decide`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: hdr(jar), origin: base }, body: new URLSearchParams({ _csrf: csrf, kind: 'hub', subject: 'Headache', choice: 'proposed' }) });
+    expect(saved.status).toBe(303);
+    const rows = await db.pool.query('SELECT kind, subject, choice, decided_by FROM cp.import_decision WHERE import_id = $1', [importId]);
+    expect(rows.rows).toEqual([{ kind: 'hub', subject: 'Headache', choice: { hub: 'Headache/MENINGITIS.docx' }, decided_by: UI_USERS[0]!.userId }]);
+  });
+  it('renews the session from the refresh token on the database session store', async () => {
+    const signin = await fetch(`${base}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base }, body: new URLSearchParams({ who: 'clinical_owner', secret: SECRET }) });
+    const jar = jarOf(signin);
+    jar['cp_at'] = 'expired-or-tampered-access-token';
+    const r = await fetch(`${base}/ui/imports`, { headers: { cookie: hdr(jar) } });
+    expect(r.status).toBe(200);
+    expect(r.headers.getSetCookie().length).toBe(2);
+  });
+});

@@ -137,6 +137,22 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const dec = await fetch(`http://127.0.0.1:${port}/v0/imports/${String(s3.body?.['import']?.id)}/decisions`, { method: 'POST', headers: { authorization: `Bearer ${at}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'library', subject: 'x', choice: { kind: 'library' } }) });
     check('imports: no decision can be recorded on a refused import', dec.status === 409, String(dec.status));
     check('imports: a clinician may not store or read imports', (await store(String(cl.body?.['accessToken'] ?? ''), zipA, 'x.zip')).status === 403);
+
+    // The screens, on the built service: strict headers, a form sign-in, the stored import on the list and its review page.
+    const ui = async (path: string, init: RequestInit = {}) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', ...init }); return { status: r.status, text: await r.text(), headers: r.headers }; };
+    const signinPage = await ui('/ui/signin');
+    check('screens: the sign-in page has no script and a strict content security policy', signinPage.status === 200 && !/<script/i.test(signinPage.text) && (signinPage.headers.get('content-security-policy') ?? '').includes("default-src 'none'"), String(signinPage.status));
+    const css = await ui('/ui/app.css');
+    check('screens: the stylesheet is served', css.status === 200 && (css.headers.get('content-type') ?? '').includes('text/css'));
+    const siRes = await fetch(`http://127.0.0.1:${port}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: `http://127.0.0.1:${port}` }, body: new URLSearchParams({ who: 'author', secret }) });
+    const cookieJar = siRes.headers.getSetCookie().map((c) => c.split(';')[0]!).join('; ');
+    check('screens: the form sign-in sets cookies and sends the person to the list', siRes.status === 303 && siRes.headers.getSetCookie().length === 2 && siRes.headers.getSetCookie().every((c) => /HttpOnly/.test(c) && /SameSite=Strict/.test(c)), String(siRes.status));
+    const uiList = await ui('/ui/imports', { headers: { cookie: cookieJar } });
+    check('screens: the stored import is listed', uiList.status === 200 && uiList.text.includes('Trauma.zip'), String(uiList.status));
+    const uiDetail = await ui(`/ui/imports/${String(s1.body?.['import']?.id)}`, { headers: { cookie: cookieJar } });
+    check('screens: the review page opens', uiDetail.status === 200 && uiDetail.text.includes('Trauma.zip'), String(uiDetail.status));
+    check('screens: a form post without the form token is refused', (await ui(`/ui/imports/${String(s1.body?.['import']?.id)}/decide`, { method: 'POST', headers: { cookie: cookieJar, 'content-type': 'application/x-www-form-urlencoded', origin: `http://127.0.0.1:${port}` }, body: new URLSearchParams({ kind: 'library', subject: 'x', choice: 'library' }) })).status === 403);
+    check('screens: without a session the list sends the person to sign in', (await ui('/ui/imports')).status === 303);
   } finally { child.kill('SIGTERM'); }
 }
 

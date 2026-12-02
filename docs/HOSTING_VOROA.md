@@ -195,6 +195,12 @@ To try it:
 3. Run `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-imports.ps1` (service address, test-login secret, path to a ZIP). It stores the upload and lists what is left to decide. Running it again with the same ZIP returns the earlier import.
 4. When finished, delete `ALLOW_PATHWAY_CONTENT_STORAGE`, and delete `TEST_LOGIN_SECRET` and `TEST_CLINICAL_SCOPE` if you set them. Stored imports stay in the database; they are append-only and cannot be deleted from the service.
 
+## 2G. The review screen
+
+With `TEST_LOGIN_SECRET` and `ALLOW_PATHWAY_CONTENT_STORAGE=true` both set, the service serves a review screen at `https://care-pathway.onvoroa.com/ui`. Open it in a browser, choose Author or Clinical owner, enter the test secret, and open an import from the list. No extra setting or redeploy is needed beyond those two. Details and the safety measures are in `docs/IMPORTER.md`. Remove both variables when you are not testing, as the service is on the open internet.
+
+If you open the screen in two tabs at the same moment after a pause, the second may sign you out (a refresh token cannot be used twice); just sign in again.
+
 ## 3. Before real patient data (not now)
 
 Counsel's review of Voroa's Data Processing Agreement, Terms and SLA; Voroa's security page and any certifications (those pages say "coming soon" today); sub-processors (Voroa lists AWS for backups and instances and another provider for build capacity: confirm where each runs); backup and recovery targets (7 days of nightly backups on paid sizes is the stated level; compare with our RPO and RTO); high availability (listed as "coming soon"); company stability and support terms. None of this blocks synthetic-data testing.
