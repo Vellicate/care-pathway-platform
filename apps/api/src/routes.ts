@@ -1,6 +1,8 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AppConfig } from '@care-pathway/config';
+import { DECISION_KINDS, DecisionError, progress, requiredAction, validateDecision, type ImportJob, type Progress } from '@care-pathway/imports';
+import { IMPORTER_VERSION } from '@care-pathway/zip-intake';
 import { RecordError, assertSyntheticLabel, deriveView, validatePayload, verifyHistory, type EventRequest } from '@care-pathway/clinical-record';
 import { DEFAULT_POLICY_CONFIG, ROLES, decide, type Action, type PolicyConfig, type Resource, type Role, type Subject } from '@care-pathway/policy';
 import { SessionError, subjectFromSession, type SessionClaims } from '@care-pathway/sessions';
@@ -151,6 +153,12 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       }
     }
 
+    // ---- stored imports and the decisions recorded against them (opt-in)
+    if (path === '/v0/imports' || (path.startsWith('/v0/imports/') && path !== '/v0/imports/check')) {
+      if (!services.imports || !services.intake) throw new HttpError(404, 'not_found');
+      return await handleImports(ctx, path, method);
+    }
+
     // ---- clinical record shell (synthetic data only until real sign-in and the scope matrix exist)
     if (path === '/v0/patients' || path.startsWith('/v0/patients/')) {
       if (!services.records) throw new HttpError(404, 'not_found');
@@ -159,6 +167,7 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
 
     throw new HttpError(404, 'not_found');
   } catch (e) {
+    if (e instanceof DecisionError) return reply(ctx, e.code === 'UNKNOWN_SUBJECT' ? 422 : e.code === 'NOT_ACCEPTED' ? 409 : 400, { error: e.code === 'UNKNOWN_SUBJECT' ? 'unknown_subject' : e.code === 'NOT_ACCEPTED' ? 'conflict' : 'invalid_input', message: e.message });
     if (e instanceof RecordError) return reply(ctx, e.code === 'RULE_VIOLATION' ? 409 : 400, { error: e.code === 'RULE_VIOLATION' ? 'conflict' : 'invalid_input', message: e.message });
     if (e instanceof HttpError) return reply(ctx, e.status, { error: e.code });
     process.stdout.write(JSON.stringify({ level: 'error', message: 'unexpected error in /v0 route', correlationId: correlationId ?? randomUUID(), error: e instanceof Error ? e.name : 'unknown' }) + '\n');
@@ -235,4 +244,91 @@ async function handlePatients(ctx: Ctx, path: string, method: string): Promise<v
   const event = await records.append(tenantId, patientId, a.claims.userId, request);
   await done(action, patientId, event.id);
   return reply(ctx, 201, { eventId: event.id, ...(event.kind === 'encounter.opened' ? { encounterId: event.id } : {}) });
+}
+
+
+const IMPORT_PATH = /^\/v0\/imports\/([^/]+)(?:\/(decisions))?$/;
+
+async function handleImports(ctx: Ctx, path: string, method: string): Promise<void> {
+  const { store, objects } = ctx.services.imports!;
+  const intake = ctx.services.intake!;
+  const a = await authenticate(ctx);
+  const tenantId = a.claims.tenantId;
+  const deny = (d: { reasons: readonly string[] }) => reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
+  const resource: Resource = { type: 'import', tenantId };
+  const brief = (p: Progress) => ({ total: p.total, decided: p.decided, open: p.open.length, ready: p.ready, incomplete: p.incomplete });
+  const summary = async (job: ImportJob, p?: Progress) => {
+    const pr = p ?? progress(job.report, await store.decisions(tenantId, job.id));
+    return {
+      id: job.id, uploadName: job.uploadName, status: job.status, sha256: job.sha256, sizeBytes: job.sizeBytes, importerVersion: job.importerVersion, limitsProfile: job.limitsProfile,
+      objectStored: job.objectStored, uploadedBy: job.uploadedBy, createdAt: job.createdAt, counts: job.report.counts, documents: job.report.documents?.length ?? 0,
+      packages: job.report.analysis?.packages.length ?? 0, hubsNeedingConfirmation: job.report.analysis?.hubsNeedingConfirmation ?? 0, progress: brief(pr),
+    };
+  };
+  const audit = (action: string, resourceId: string, refs: Record<string, string>) =>
+    ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action, resourceType: 'import', resourceId, outcome: 'success', correlationId: ctx.correlationId, refs });
+
+  if (path === '/v0/imports') {
+    if (method === 'GET') {
+      const d = await authorize(ctx, a, 'import.read', resource);
+      if (!d.allowed) return deny(d);
+      const jobs = await store.list(tenantId, 50);
+      return reply(ctx, 200, { imports: await Promise.all(jobs.map((j) => summary(j))) });
+    }
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+    const d = await authorize(ctx, a, 'package.upload', resource);
+    if (!d.allowed) return deny(d);
+    if (importBusy) throw new HttpError(429, 'busy');
+    importBusy = true;
+    try {
+      const zip = await readBinary(ctx.req, intake.maxBytes);
+      const sha = createHash('sha256').update(zip).digest('hex');
+      const existing = await store.findExisting(tenantId, sha, IMPORTER_VERSION, intake.profile);
+      if (existing) {
+        await audit('import.reuploaded', existing.id, { accepted: String(existing.status === 'accepted') });
+        return reply(ctx, 200, { existing: true, import: await summary(existing) });
+      }
+      const uploadName = String(ctx.req.headers['x-upload-name'] ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120);
+      const out = await intake.run(zip, uploadName);
+      // A failed or inconsistent check is never stored: identical bytes would otherwise return that failure for ever.
+      if (out.report.sha256 !== sha || out.report.refusals.some((r) => r.code === 'SANDBOX_FAILED')) throw new HttpError(503, 'check_failed');
+      const accepted = out.report.accepted;
+      if (accepted) await objects.put(tenantId, zip); // only an accepted upload's original is kept
+      const job = await store.create(tenantId, { uploadedBy: a.claims.userId, uploadName, sha256: sha, sizeBytes: zip.length, status: accepted ? 'accepted' : 'refused', importerVersion: IMPORTER_VERSION, limitsProfile: intake.profile, objectStored: accepted, report: out.report });
+      await audit('import.stored', job.id, { accepted: String(accepted) });
+      return reply(ctx, 201, { existing: false, import: await summary(job), sandbox: out.sandbox });
+    } finally {
+      importBusy = false;
+    }
+  }
+
+  const m = IMPORT_PATH.exec(path);
+  if (!m) throw new HttpError(404, 'not_found');
+  const importId = m[1]!;
+  if (!UUID.test(importId)) throw new HttpError(400, 'bad_request');
+
+  if (m[2] === 'decisions' && method === 'POST') {
+    const body = await readJsonObject(ctx.req);
+    const kind = body['kind'];
+    if (typeof kind !== 'string' || !(DECISION_KINDS as readonly string[]).includes(kind)) throw new DecisionError('INVALID', `"kind" must be one of ${DECISION_KINDS.join(', ')}.`);
+    const d = await authorize(ctx, a, requiredAction(kind as (typeof DECISION_KINDS)[number]), { ...resource, id: importId });
+    if (!d.allowed) return deny(d);
+    const job = await store.get(tenantId, importId);
+    if (!job) throw new HttpError(404, 'not_found');
+    const valid = validateDecision(job.report, body);
+    const rec = await store.addDecision(tenantId, { importId, ...valid, decidedBy: a.claims.userId });
+    await audit('import.decision_recorded', importId, { kind: valid.kind });
+    const p = progress(job.report, await store.decisions(tenantId, importId));
+    return reply(ctx, 201, { decision: rec, progress: { ...brief(p), openItems: p.open.slice(0, 100) } });
+  }
+
+  if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
+  const d = await authorize(ctx, a, 'import.read', { ...resource, id: importId });
+  if (!d.allowed) return deny(d);
+  const job = await store.get(tenantId, importId);
+  if (!job) throw new HttpError(404, 'not_found');
+  const decisions = await store.decisions(tenantId, importId);
+  const p = progress(job.report, decisions);
+  if (m[2] === 'decisions') return reply(ctx, 200, { decisions, progress: { ...brief(p), openItems: p.open.slice(0, 100) } });
+  return reply(ctx, 200, { import: await summary(job, p), report: job.report, progress: { ...brief(p), openItems: p.open.slice(0, 100) }, decisions: p.current });
 }

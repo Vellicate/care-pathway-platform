@@ -26,6 +26,8 @@ export interface AppConfig {
   readonly testLoginEnabled: boolean;
   /** Test tier only: a stand-in for the scope-of-practice matrix (D7), so synthetic clinical records can be exercised. */
   readonly testClinicalScope: boolean;
+  /** Opt-in: keep uploaded pathway documents (the importer's originals) in the database. Not patient data, but it changes what the database holds. */
+  readonly pathwayContentStorage: boolean;
   /** Shown on every screen and report while data is synthetic (ENV-01). */
   readonly banner: string | null;
 }
@@ -76,6 +78,9 @@ export function loadConfig(env: Env): AppConfig {
   const rawScope = env['TEST_CLINICAL_SCOPE'];
   if (rawScope !== undefined && rawScope !== '' && rawScope !== 'true' && rawScope !== 'false') issues.push('TEST_CLINICAL_SCOPE must be "true" or "false".');
 
+  const rawStore = env['ALLOW_PATHWAY_CONTENT_STORAGE'];
+  if (rawStore !== undefined && rawStore !== '' && rawStore !== 'true' && rawStore !== 'false') issues.push('ALLOW_PATHWAY_CONTENT_STORAGE must be "true" or "false".');
+
   const testSecret = env['TEST_LOGIN_SECRET'];
   if (testSecret !== undefined && testSecret !== '' && testSecret.length < 24) issues.push('TEST_LOGIN_SECRET must be at least 24 characters.');
 
@@ -110,6 +115,7 @@ export function loadConfig(env: Env): AppConfig {
     diagnostics: rawDiag === 'true',
     testLoginEnabled: Boolean(testSecret),
     testClinicalScope: rawScope === 'true',
+    pathwayContentStorage: rawStore === 'true',
     banner: mode === 'synthetic' ? SYNTHETIC_BANNER : null,
   });
 }

@@ -42,6 +42,7 @@ beforeAll(async () => {
   const config = loadConfig({ APP_ENV: 'test', TEST_LOGIN_SECRET: SECRET });
   const intake: ApiServices['intake'] = {
     maxBytes: MAX,
+    profile: 'test',
     async run(zip): Promise<IntakeOutcome> {
       calls.push(zip.length);
       if (slow) await new Promise<void>((r) => { release = r; });

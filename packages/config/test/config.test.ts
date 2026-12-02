@@ -3,6 +3,14 @@ import { ConfigError, SYNTHETIC_BANNER, loadConfig } from '../src/index.js';
 
 const run = (env: Record<string, string>) => () => loadConfig(env);
 
+describe('pathway content storage switch', () => {
+  it('is off unless set to true, and refuses other values', () => {
+    expect(loadConfig({ APP_ENV: 'test' }).pathwayContentStorage).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', ALLOW_PATHWAY_CONTENT_STORAGE: 'true' }).pathwayContentStorage).toBe(true);
+    expect(() => loadConfig({ APP_ENV: 'test', ALLOW_PATHWAY_CONTENT_STORAGE: 'maybe' })).toThrow(/ALLOW_PATHWAY_CONTENT_STORAGE must be/);
+  });
+});
+
 describe('test clinical scope switch', () => {
   it('is off by default and on only when set to true', () => {
     expect(loadConfig({ APP_ENV: 'test' }).testClinicalScope).toBe(false);

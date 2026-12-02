@@ -2,6 +2,7 @@ import type { AuditEvent, AuditEventInput } from '@care-pathway/audit';
 import type { RecordStore } from '@care-pathway/clinical-record';
 import type { Role } from '@care-pathway/policy';
 import type { SessionService } from '@care-pathway/sessions';
+import type { ImportStore, ObjectStore } from '@care-pathway/imports';
 import type { IntakeOutcome } from '@care-pathway/zip-intake';
 
 export interface DirectoryUser { readonly id: string; readonly displayName: string; readonly synthetic: boolean }
@@ -25,7 +26,9 @@ export interface ApiServices {
   /** The clinical record shell (patients, encounters, append-only history). Without it the record routes answer 404. */
   readonly records?: RecordStore;
   /** The importer's safe intake (checks an uploaded ZIP in a sandbox). Without it the route answers 404. */
-  readonly intake?: { readonly maxBytes: number; run(zip: Buffer, uploadName?: string): Promise<IntakeOutcome> };
+  readonly intake?: { readonly maxBytes: number; readonly profile: 'test' | 'production'; run(zip: Buffer, uploadName?: string): Promise<IntakeOutcome> };
+  /** Stored imports and decisions (opt-in: ALLOW_PATHWAY_CONTENT_STORAGE). Without it the store routes answer 404; the dry-run check still works. */
+  readonly imports?: { readonly store: ImportStore; readonly objects: ObjectStore };
   /** Present only in synthetic test environments: enables the test login. */
   readonly testLoginSecret?: string;
 }

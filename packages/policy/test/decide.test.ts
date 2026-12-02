@@ -23,7 +23,7 @@ describe('isolation', () => {
 });
 
 describe('deny by default: every role and every action', () => {
-  it('only allows what a rule explicitly allows (9 roles by 11 actions, no scope matrix)', () => {
+  it('only allows what a rule explicitly allows (9 roles by 14 actions, no scope matrix)', () => {
     const allowed: string[] = [];
     for (const role of ROLES) {
       for (const action of ACTIONS) {
@@ -34,11 +34,11 @@ describe('deny by default: every role and every action', () => {
     }
     expect(allowed.sort()).toEqual([
       'administrator:admin.configure', 'administrator:admin.role.grant', 'administrator:audit.read',
-      'author:package.upload',
-      'clinical_owner:package.approve', 'clinical_owner:package.release', 'clinical_owner:package.review', 'clinical_owner:package.upload', 'clinical_owner:package.withdraw',
-      'independent_safety_reviewer:package.approve', 'independent_safety_reviewer:package.review', 'independent_safety_reviewer:package.withdraw',
-      'second_reviewer:package.review',
-      'specialty_reviewer:package.approve', 'specialty_reviewer:package.review',
+      'author:import.decide', 'author:import.read', 'author:package.upload',
+      'clinical_owner:import.decide', 'clinical_owner:import.decide.owner', 'clinical_owner:import.read', 'clinical_owner:package.approve', 'clinical_owner:package.release', 'clinical_owner:package.review', 'clinical_owner:package.upload', 'clinical_owner:package.withdraw',
+      'independent_safety_reviewer:import.read', 'independent_safety_reviewer:package.approve', 'independent_safety_reviewer:package.review', 'independent_safety_reviewer:package.withdraw',
+      'second_reviewer:import.read', 'second_reviewer:package.review',
+      'specialty_reviewer:import.read', 'specialty_reviewer:package.approve', 'specialty_reviewer:package.review',
     ].sort());
   });
   it('denies clinical record access for every role until the scope matrix is approved', () => {
