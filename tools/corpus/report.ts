@@ -16,7 +16,6 @@ const entries = readCentralDirectory(zip, 5000).filter((e) => !e.isDirectory && 
 const seen = new Set<string>();
 const tot = { docs: 0, paragraphs: 0, words: 0, dropdowns: 0, laterality: 0, placeholders: 0, textFields: 0, checkboxes: 0, relative: 0, absolute: 0, external: 0, anchor: 0, images: 0, tables: 0, ink: 0 };
 const optionSets = new Set<string>(); const imageHashes = new Set<string>();
-const byContent = new Map<string, string[]>(); const byName = new Map<string, Set<string>>();
 const refused: string[] = []; let issues = 0; let emptyLabels = 0; let duplicateFiles = 0;
 const forAnalysis: AnalysedDocument[] = [];
 for (const e of entries) {
@@ -33,17 +32,12 @@ for (const e of entries) {
   tot.docs++; tot.paragraphs += s.paragraphs; tot.words += s.words; tot.dropdowns += s.dropdowns; tot.laterality += s.lateralitySelectors; tot.placeholders += s.placeholdersStripped;
   tot.textFields += s.textFields; tot.checkboxes += s.checkboxes; tot.relative += s.links.relative; tot.absolute += s.links.absolute; tot.external += s.links.external; tot.anchor += s.links.anchor;
   tot.images += s.images; tot.tables += s.tables; tot.ink += s.inkAnnotations; issues += d.issues.length;
-  byContent.set(d.contentHash, [...(byContent.get(d.contentHash) ?? []), e.name]);
-  const base = (e.name.split('/').pop() ?? e.name).toLowerCase().replace(/\s+copy(?=\.docx$)/, '');
-  byName.set(base, (byName.get(base) ?? new Set()).add(d.contentHash));
   for (const el of d.elements) {
     if (el.type === 'dropdown' || el.type === 'laterality') { optionSets.add(JSON.stringify(el.options)); if (!el.label) emptyLabels++; }
     if (el.type === 'text_field' && !el.label) emptyLabels++;
     if (el.type === 'image' && el.hash) imageHashes.add(el.hash);
   }
 }
-const conflicts = [...byName].filter(([, h]) => h.size > 1);
-const sameContent = [...byContent.values()].filter((v) => v.length > 1);
 
 console.log('');
 console.log(`File: ${file}`);
@@ -61,11 +55,6 @@ console.log(`  Tables:                    ${tot.tables}`);
 console.log(`  Fields without a label:    ${emptyLabels}`);
 console.log(`  Reader issues:             ${issues}`);
 console.log('');
-console.log('FOR THE OWNER TO DECIDE');
-console.log(`  Same content, different file: ${sameContent.length} group(s) of files share identical content (duplicates to confirm).`);
-sameContent.slice(0, 8).forEach((g) => console.log(`    - ${g.slice(0, 4).join('  =  ')}${g.length > 4 ? `  (+${g.length - 4})` : ''}`));
-console.log(`  Same name, different content: ${conflicts.length} name(s) (conflicts needing an owner decision).`);
-conflicts.slice(0, 15).forEach(([n, h]) => console.log(`    - ${n}  (${h.size} versions)`));
 if (refused.length) { console.log(''); console.log(`REFUSED (${refused.length})`); refused.slice(0, 10).forEach((r, i) => console.log(`  ${i + 1}. ${r}`)); }
 
 const uploadName = (file.split(/[\\/]/).pop() ?? 'upload').replace(/\.zip$/i, '');
@@ -89,4 +78,19 @@ console.log(`  Several candidates, author picks: ${c.ambiguous}${a.links.ambiguo
 console.log(`  No match anywhere:              ${c.unresolved}  (${a.links.unresolvedNames.length} distinct documents: candidates for declared placeholders)`);
 console.log(`  Navigation to the pathway list: ${c.navigation}; web references: ${c.reference}; anchors ok/broken: ${c.anchor_ok}/${c.anchor_missing}`);
 a.links.unresolvedNames.slice(0, 25).forEach((u) => console.log(`    - ${u.name} (${u.links})`));
+
+const lib = a.library;
+const pk = (n: number) => `${n} package${n === 1 ? '' : 's'}`;
+console.log('');
+console.log('SHARED SECTIONS (proposals only; nothing is merged or chosen for you)');
+console.log(`  Reused unchanged: ${lib.reuse.length}${lib.reuse.length ? '  (' + lib.reuse.map((r) => `${r.name} in ${pk(r.versions[0]!.packages.length)}`).join('; ') + ')' : ''}`);
+console.log(`  Conflicts (same name and kind, different content; the owner decides): ${lib.conflicts.length}`);
+for (const c of lib.conflicts) {
+  console.log(`    ${c.name} (${c.kind}): ${c.versions.length} versions` + (c.variants ? ` -- base used in ${pk(c.variants.baseUsedIn.length)}` : ''));
+  for (const e of c.variants?.extensions ?? []) console.log(`        ${e.containsBase ? 'extension' : 'variant  '} "${e.suggestedName.slice(0, 28)}": ${e.description.slice(0, 110)} (${pk(e.usedIn.length)})`);
+  if (c.note) console.log(`        ${c.note}`);
+}
+console.log(`  Separate libraries (the same name as a drawing and as a form): ${lib.separateLibraries.length}${lib.separateLibraries.length ? '  (' + lib.separateLibraries.map((x) => x.name).join(', ') + ')' : ''}`);
+console.log(`  Duplicates under different names (to confirm): ${lib.duplicates.length} group(s)`);
+lib.duplicates.slice(0, 8).forEach((d) => console.log(`    - ${d.files.map((f) => short(f).replace(/\.docx$/i, '')).join('  =  ')}`));
 console.log('\nNothing was stored or changed.');

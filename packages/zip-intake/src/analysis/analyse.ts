@@ -1,6 +1,7 @@
 import type { CanonicalElement } from '../canonical/types.js';
 import { fileKey } from './keys.js';
 import { detectHub, type HubDecision } from './hub.js';
+import { analyseLibrary, type LibraryReport } from './library.js';
 import { resolveLinks, type LinkReport, type SetAside } from './links.js';
 import type { Manifest } from './manifest.js';
 
@@ -26,6 +27,8 @@ export interface AnalysisReport {
   hubsNeedingConfirmation: number;
   setAside: { path: string; reason: string }[];
   links: LinkReport;
+  /** Shared sections: reuse, conflicts with proposed base and extensions, separate libraries, duplicates. */
+  library: LibraryReport;
 }
 
 export const groupOf = (path: string, uploadName?: string): string => {
@@ -59,5 +62,6 @@ export function analyseUpload(docs: readonly AnalysedDocument[], opts: AnalysisO
     docs.map((d) => ({ path: d.path, group: groupOf(d.path, opts.uploadName), elements: d.elements })),
     { setAside, navigationKeys: (opts.navigationNames ?? DEFAULT_NAVIGATION).map(fileKey), placeholderKeysByGroup },
   );
-  return { packages, hubsNeedingConfirmation: packages.filter((p) => p.hub.needsConfirmation).length, setAside: asideReport, links };
+  const live = docs.filter((d) => !aside(d.path)).map((d) => ({ path: d.path, group: groupOf(d.path, opts.uploadName), elements: d.elements }));
+  return { packages, hubsNeedingConfirmation: packages.filter((p) => p.hub.needsConfirmation).length, setAside: asideReport, links, library: analyseLibrary(live) };
 }

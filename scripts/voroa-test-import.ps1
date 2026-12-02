@@ -80,6 +80,8 @@ if ($j.accepted -and $j.analysis) {
     $hubName = if ($pk.hub.hub) { ($pk.hub.hub -split '/')[-1] } else { "(none)" }
     Write-Host ("  {0}{1} -> {2}" -f $mark, $pk.name, $hubName)
   }
+  $lib = $a.library
+  Write-Host ("SHARED SECTIONS: {0} reused unchanged, {1} conflicts (same name, different content), {2} drawing-versus-form names kept apart, {3} duplicate group(s) under different names" -f @($lib.reuse).Count, @($lib.conflicts).Count, @($lib.separateLibraries).Count, @($lib.duplicates).Count)
   Write-Host ("LINKS: {0} in total, none followed: {1} resolve inside the upload, {2} proposed by name (you confirm), {3} with several candidates, {4} with no match; {5} go to the pathway list, {6} are web references" -f $a.links.total, $c.resolved, $c.proposed, $c.ambiguous, $c.unresolved, $c.navigation, $c.reference)
 }
 ShowList "PROBLEMS TO FIX" $j.refusals

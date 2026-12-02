@@ -1,6 +1,6 @@
 # ZIP importer: safe intake (stages 1 to 3 of DP-04)
 
-**Status (2 Dec 2026):** stages 1 to 7 are built and tested: intake checks, safe extraction, the sandbox, a strict XML reader, reading each Word file into the canonical form with provenance and a content hash, hub detection and link resolution. Nothing is stored yet: an upload is checked, reported on, and discarded ("dry run"). Proposals are only proposals, because there is nowhere yet to record the author's confirmations. The shared library and variants, candidate rules, the review workflow and release (stages 8 to 13) are later.
+**Status (2 Dec 2026):** stages 1 to 8 are built and tested: intake checks, safe extraction, the sandbox, a strict XML reader, reading each Word file into the canonical form with provenance and a content hash, hub detection, link resolution, and the shared library with variants. Nothing is stored yet: an upload is checked, reported on, and discarded ("dry run"). Proposals are only proposals, because there is nowhere yet to record the author's decisions. Candidate rules, the review workflow and release (stages 9 to 13) are later.
 
 ## What it does
 
@@ -68,6 +68,19 @@ One finding about the real files: in the annotation documents, the compatibility
 
 **Two findings.** (1) In the delivered layout only 186 of 211 relative links resolve by path: the authors wrote them in their own folder arrangement (`facial trauma/eye.docx` is now `Trauma/EYE.docx`), so the design's "all relative links resolve" describes the re-packaged corpus; the name-matching proposals cover the difference. (2) The design's hub link counts count only hyperlink elements; the reader also reads links written as field codes, so three counts are one higher (Headache hub 16 against 15, Carbon monoxide 18 against 17, a References document 8 against 7). Winners and margins are unchanged.
 
+## Shared library and variants (stage 8)
+
+A section's identity is its package or library, its path and its **content hash**; a file name alone never identifies content. Across the upload (set-aside material left out) the report classifies:
+
+- **Reuse:** the same name and the same content in several places. Shown with where it is used.
+- **Conflict:** the same name and the same *kind* of document, but different content. The owner decides. For forms the report proposes a **base and named extensions**: the base is a version that every other version contains unchanged (a pure extension), otherwise the most widely used version (then the smaller one, then the first by file name); each other version is described as what it **adds**, **removes** or whose **options it changes**, with a similarity score and where it is used. Names are suggestions (a version that adds exactly one field is named after it). Text-only and drawing-only conflicts have no fields to compare; the owner compares them. Labels that carry guidance text (over 90 characters) are counted so the guidance can be separated.
+- **Separate libraries:** the same name as a drawing (pictures only) and as a form. These are not conflicts.
+- **Duplicate:** different names with identical content, to be confirmed.
+
+On the real folders (the design's own example reproduced): **Monitor** has three versions, a base of six fields used in four packages, an extension **COHB** that adds one field, and a **bilateral** variant that replaces Pulse and BP with right and left versions. The other conflicts are Examination of the back (an extension adding two fields), Symptoms (two different symptom lists in the Headache and Glaucoma folders) and References (three text documents). **Four names are kept apart as drawing-versus-form** (Abdomen, Face, Nose, Oropharynx), exactly the design's four annotation-versus-form names. **Two names are reused unchanged** (Clinical exam, POCUS-eFAST). **Four duplicate groups** are the mirrored Elbow and Knee drawings (lateral right equals medial left, and so on). The design's 11 conflicting names over the whole set of uploads (4 of them annotation-versus-form, so 7 real) cannot be checked from this one ZIP, which shows 4 real conflicts; Wound and Unconscious patient (where the Monitor with guidance text in its label lives) arrived only as email files.
+
+Not done in this stage: the warning for advice inside "Yes" labels (AT-06, 44 option sets in the design). A simple definition (a "Yes" option followed by more text) finds 31 distinct option sets here, but that also catches findings such as "Yes. Compression fracture", so the owner needs to say what counts as advice. The repeated primary-survey block (DP-05) is also not yet detected.
+
 ## Result on the real corpus (2 Dec 2026)
 
 `npm run corpus -- "path\to\files.zip"` reads every Word file and prints these numbers. On the delivered ZIP (216 distinct Word files, all read, none refused, no reader issues, 0.7 seconds):
@@ -82,7 +95,7 @@ One finding about the real files: in the annotation documents, the compatibility
 | Pictures | 1,118 occurrences in 58 documents (852 distinct) | all 907 media files are found; the design's 58 annotation documents |
 | Fields without a label | 0 | |
 
-For the owner to decide (also printed by the tool): 5 groups of files with **identical content** under different names (for example the annotation pairs such as "Elbow lateral Rt" and "Elbow medial Lt", and the same `Monitor.docx` in three folders), and 8 names that exist with **different content** (`Monitor`, `References`, `Symptoms`, `Nose`, `Face`, `Abdomen`, `Examination of the back`, `Oropharynx`). The design counted 11 conflicting names over the whole set of uploads; this one ZIP shows 8 (the difference is not formatting: the same 8 differ by bytes). Which of the conflicts is intended needs the clinical owner's decision.
+The owner's decisions on shared sections are listed in the previous section (`npm run corpus` prints them).
 
 ### Earlier intake results (stages 1 to 3)
 
@@ -105,7 +118,8 @@ To import the whole corpus, remove the seven `.eml` files (they are email wrappe
 | # | Item | Owner |
 |---|---|---|
 | 1 | Confirm the production limits, the two implementation details above, and the XML and picture limits (10 MB and 10,000 pixels a side) | Security lead |
-| 5 | Decide the eight same-name, different-content conflicts and confirm the five identical-content groups listed by `npm run corpus` | Clinical owner |
+| 5 | Decide the four real conflicts (Monitor, Symptoms, Examination of the back, References), approve or change the proposed bases and extension names, confirm the four mirrored-drawing duplicates and the four drawing-versus-form names | Clinical owner |
+| 8 | Say what counts as "advice inside a Yes label" (AT-06) so the warning can be built | Clinical owner |
 | 6 | Settle the manifest file name (`manifest.json` in the importer, `package.json` in DP-06) and format, and where it sits | Security lead |
 | 7 | Declare the placeholder documents (the 13 listed above, plus the Wound folders' links) with reasons, and map Elbow Lt and Elbow Rt to the lateral and medial drawings | Dr. Suresh's Team |
 | 2 | Confirm that email files are refused outright (the delivered corpus contains seven) and how authors should supply attachments | Product owner, Dr. Suresh's Team |
