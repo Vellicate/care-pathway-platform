@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { makeDocx, makeZip } from '../../packages/zip-intake/test/zipmaker.js';
+import { multipartBody } from '../../apps/api/test/fixtures/multipart.js';
 import { SYNTHETIC_TENANT_A, SYNTHETIC_USERS, createPool, migrate, provisionAppLogin, provisionAppRole, seedSynthetic } from '@care-pathway/adapters-postgres';
 
 /**
@@ -153,6 +154,21 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     check('screens: the review page opens', uiDetail.status === 200 && uiDetail.text.includes('Trauma.zip'), String(uiDetail.status));
     check('screens: a form post without the form token is refused', (await ui(`/ui/imports/${String(s1.body?.['import']?.id)}/decide`, { method: 'POST', headers: { cookie: cookieJar, 'content-type': 'application/x-www-form-urlencoded', origin: `http://127.0.0.1:${port}` }, body: new URLSearchParams({ kind: 'library', subject: 'x', choice: 'library' }) })).status === 403);
     check('screens: without a session the list sends the person to sign in', (await ui('/ui/imports')).status === 303);
+
+    // Uploading from the screen on the built service, with the real sandbox.
+    const csrfMatch = /name="_csrf" value="([0-9a-f]+)"/.exec((await ui('/ui/imports', { headers: { cookie: cookieJar } })).text);
+    const screenUpload = async (data: Buffer, filename: string) => ui('/ui/imports/upload', { method: 'POST', headers: { cookie: cookieJar, origin: `http://127.0.0.1:${port}`, 'content-type': 'multipart/form-data; boundary=SmokeBoundary7' }, body: multipartBody('SmokeBoundary7', [{ name: '_csrf', data: csrfMatch?.[1] ?? '' }, { name: 'file', filename, type: 'application/zip', data }]) as unknown as BodyInit });
+    const goodZip = makeZip([{ name: 'Screen/SCREEN.docx', data: makeDocx() }, { name: 'Screen/Other.docx', data: makeDocx([{ name: 'word/media/extra.xml' }]) }]);
+    const up1 = await screenUpload(goodZip, 'From the screen.zip');
+    check('screens: an upload is checked in the sandbox and stored', up1.status === 303 && (up1.headers.get('location') ?? '').endsWith('?uploaded=new'), `${up1.status} ${up1.headers.get('location')}`);
+    const shown = await ui(up1.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
+    check('screens: the stored upload opens, named from the file', shown.status === 200 && shown.text.includes('From the screen') && shown.text.includes('Stored.'));
+    const up2 = await screenUpload(goodZip, 'From the screen.zip');
+    check('screens: the same bytes again return the earlier import', up2.status === 303 && (up2.headers.get('location') ?? '').endsWith('?uploaded=same'), String(up2.headers.get('location')));
+    const up3 = await screenUpload(makeZip([{ name: '../escape-from-the-screen.docx', data: makeDocx() }]), 'hostile.zip'); // its own bytes, so it is not mistaken for the earlier stored one
+    const refusedPage = await ui(up3.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
+    check('screens: a hostile ZIP is refused with plain reasons and recorded', up3.status === 303 && refusedPage.text.includes('Refused.') && refusedPage.text.includes('outside the upload folder'), `${up3.status} ${up3.headers.get('location')} page ${refusedPage.status}: ${refusedPage.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(200, 700)}`);
+    check('screens: an upload with a wrong form token is refused', (await ui('/ui/imports/upload', { method: 'POST', headers: { cookie: cookieJar, origin: `http://127.0.0.1:${port}`, 'content-type': 'multipart/form-data; boundary=SmokeBoundary7' }, body: multipartBody('SmokeBoundary7', [{ name: '_csrf', data: 'wrong' }, { name: 'file', filename: 'x.zip', data: goodZip }]) as unknown as BodyInit })).status === 403);
   } finally { child.kill('SIGTERM'); }
 }
 

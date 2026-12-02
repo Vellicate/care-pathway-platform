@@ -8,7 +8,7 @@ export const disp = (s: string, max = 200): string => {
   return esc(t.length > max ? `${t.slice(0, max)}...` : t);
 };
 
-export interface Flash { readonly kind: 'ok' | 'error'; readonly text: string }
+export interface Flash { readonly kind: 'ok' | 'error'; readonly text: string; /** Bold word before the text; defaults to "Saved." or "Not saved." */ readonly label?: string }
 export interface LayoutOptions {
   readonly title: string;
   /** The environment banner (permanent in test environments; none in production). */
@@ -21,7 +21,7 @@ export interface LayoutOptions {
 
 export function layout(o: LayoutOptions): string {
   const flash = o.flash
-    ? `<div class="flash ${o.flash.kind}" role="${o.flash.kind === 'error' ? 'alert' : 'status'}"><strong>${o.flash.kind === 'error' ? 'Not saved.' : 'Saved.'}</strong> ${esc(o.flash.text)}</div>`
+    ? `<div class="flash ${o.flash.kind}" role="${o.flash.kind === 'error' ? 'alert' : 'status'}"><strong>${esc(o.flash.label ?? (o.flash.kind === 'error' ? 'Not saved.' : 'Saved.'))}</strong> ${esc(o.flash.text)}</div>`
     : '';
   const nav = o.user
     ? `<nav aria-label="Main"><a href="/ui/imports">Imports</a>

@@ -18,6 +18,12 @@ const safeEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b)
 
 // Test tier: one import check at a time (DP-04: concurrent imports 1).
 let importBusy = false;
+/** Run `fn` while holding the one-at-a-time lock; a second caller is told to wait (429). Hold it from before the upload is read. */
+export async function withImportLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (importBusy) throw new HttpError(429, 'busy');
+  importBusy = true;
+  try { return await fn(); } finally { importBusy = false; }
+}
 
 // Crude brake on guessing the test-login secret: at most 10 failures a minute for the whole service.
 const failures: number[] = [];
@@ -157,17 +163,13 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       const a = await authenticate(ctx);
       const d = await authorize(ctx, a, 'package.upload', { type: 'import', tenantId: a.claims.tenantId });
       if (!d.allowed) return reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
-      if (importBusy) throw new HttpError(429, 'busy');
-      importBusy = true;
-      try {
-        const zip = await readBinary(req, services.intake.maxBytes);
+      return await withImportLock(async () => {
+        const zip = await readBinary(req, services.intake!.maxBytes);
         const uploadName = String(req.headers['x-upload-name'] ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120);
-        const out = await services.intake.run(zip, uploadName);
+        const out = await services.intake!.run(zip, uploadName);
         await services.audit.append(a.claims.tenantId, { actorId: a.claims.userId, action: 'import.checked', resourceType: 'import', resourceId: out.report.sha256.slice(0, 32), outcome: 'success', correlationId, refs: { accepted: String(out.report.accepted) } });
         return reply(ctx, 200, { ...out.report, sandbox: out.sandbox, note: 'Dry run: nothing was stored or changed.' });
-      } finally {
-        importBusy = false;
-      }
+      });
     }
 
     // ---- stored imports and the decisions recorded against them (opt-in)
@@ -295,28 +297,12 @@ async function handleImports(ctx: Ctx, path: string, method: string): Promise<vo
     if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
     const d = await authorize(ctx, a, 'package.upload', resource);
     if (!d.allowed) return deny(d);
-    if (importBusy) throw new HttpError(429, 'busy');
-    importBusy = true;
-    try {
+    return await withImportLock(async () => {
       const zip = await readBinary(ctx.req, intake.maxBytes);
-      const sha = createHash('sha256').update(zip).digest('hex');
-      const existing = await store.findExisting(tenantId, sha, IMPORTER_VERSION, intake.profile);
-      if (existing) {
-        await audit('import.reuploaded', existing.id, { accepted: String(existing.status === 'accepted') });
-        return reply(ctx, 200, { existing: true, import: await summary(existing) });
-      }
       const uploadName = String(ctx.req.headers['x-upload-name'] ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120);
-      const out = await intake.run(zip, uploadName);
-      // A failed or inconsistent check is never stored: identical bytes would otherwise return that failure for ever.
-      if (out.report.sha256 !== sha || out.report.refusals.some((r) => r.code === 'SANDBOX_FAILED')) throw new HttpError(503, 'check_failed');
-      const accepted = out.report.accepted;
-      if (accepted) await objects.put(tenantId, zip); // only an accepted upload's original is kept
-      const job = await store.create(tenantId, { uploadedBy: a.claims.userId, uploadName, sha256: sha, sizeBytes: zip.length, status: accepted ? 'accepted' : 'refused', importerVersion: IMPORTER_VERSION, limitsProfile: intake.profile, objectStored: accepted, report: out.report });
-      await audit('import.stored', job.id, { accepted: String(accepted) });
-      return reply(ctx, 201, { existing: false, import: await summary(job), sandbox: out.sandbox });
-    } finally {
-      importBusy = false;
-    }
+      const r = await storeUpload(ctx, a, zip, uploadName);
+      return reply(ctx, r.existing ? 200 : 201, { existing: r.existing, import: await summary(r.job), ...(r.sandbox ? { sandbox: r.sandbox } : {}) });
+    });
   }
 
   const m = IMPORT_PATH.exec(path);
@@ -361,4 +347,32 @@ export async function recordImportDecision(ctx: Ctx, a: Authed, importId: string
   const decision = await store.addDecision(tenantId, { importId, ...valid, decidedBy: a.claims.userId });
   await ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action: 'import.decision_recorded', resourceType: 'import', resourceId: importId, outcome: 'success', correlationId: ctx.correlationId, refs: { kind: valid.kind } });
   return { decision, progress: progress(job.report, await store.decisions(tenantId, importId)) };
+}
+
+
+export interface StoredUpload { readonly existing: boolean; readonly job: ImportJob; readonly sandbox?: { timedOut: boolean; networkIsolated: boolean; durationMs: number } }
+/**
+ * Check an upload in the sandbox and record it. Identical bytes (same importer version and limits) return the stored import without
+ * checking again. A failed or inconsistent check is never stored. Only an accepted upload's original is kept. Used by the JSON route
+ * and by the screens. Throws HttpError 503 when the check could not be completed.
+ */
+export async function storeUpload(ctx: Ctx, a: Authed, zip: Buffer, uploadName: string): Promise<StoredUpload> {
+  const { store, objects } = ctx.services.imports!;
+  const intake = ctx.services.intake!;
+  const tenantId = a.claims.tenantId;
+  const audit = (action: string, resourceId: string, refs: Record<string, string>) =>
+    ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action, resourceType: 'import', resourceId, outcome: 'success', correlationId: ctx.correlationId, refs });
+  const sha = createHash('sha256').update(zip).digest('hex');
+  const existing = await store.findExisting(tenantId, sha, IMPORTER_VERSION, intake.profile);
+  if (existing) {
+    await audit('import.reuploaded', existing.id, { accepted: String(existing.status === 'accepted') });
+    return { existing: true, job: existing };
+  }
+  const out = await intake.run(zip, uploadName);
+  if (out.report.sha256 !== sha || out.report.refusals.some((r) => r.code === 'SANDBOX_FAILED')) throw new HttpError(503, 'check_failed');
+  const accepted = out.report.accepted;
+  if (accepted) await objects.put(tenantId, zip);
+  const job = await store.create(tenantId, { uploadedBy: a.claims.userId, uploadName, sha256: sha, sizeBytes: zip.length, status: accepted ? 'accepted' : 'refused', importerVersion: IMPORTER_VERSION, limitsProfile: intake.profile, objectStored: accepted, report: out.report });
+  await audit('import.stored', job.id, { accepted: String(accepted) });
+  return { existing: false, job, sandbox: out.sandbox };
 }

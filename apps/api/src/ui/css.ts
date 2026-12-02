@@ -43,6 +43,7 @@ legend{font-weight:600;padding:0 .25rem}
 .choice label{flex:1}
 label.field{display:block;font-weight:600;margin:.5rem 0 .2rem}
 input[type=text],input[type=password],select,textarea{width:100%;max-width:40rem;min-height:3rem;padding:.5rem .6rem;font:inherit;border:2px solid var(--line);border-radius:var(--radius);background:var(--paper);color:var(--ink)}
+input[type=file]{display:block;max-width:100%;min-height:3rem;padding:.6rem;font:inherit;border:2px dashed var(--line);border-radius:var(--radius);background:var(--soft);color:var(--ink)}
 button{min-height:3rem;padding:.5rem 1.25rem;font:inherit;font-weight:600;border-radius:var(--radius);border:2px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer}
 button.link{background:none;border:none;color:var(--accent);text-decoration:underline;padding:.5rem 0;min-height:3rem}
 form.inline{display:inline;margin:0}
