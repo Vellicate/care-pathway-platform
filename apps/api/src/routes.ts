@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AppConfig } from '@care-pathway/config';
-import { DECISION_KINDS, DecisionError, progress, requiredAction, validateDecision, type ImportJob, type Progress } from '@care-pathway/imports';
+import { DECISION_KINDS, DecisionError, progress, requiredAction, validateDecision, type ImportDecision, type ImportJob, type Progress } from '@care-pathway/imports';
 import { IMPORTER_VERSION } from '@care-pathway/zip-intake';
 import { RecordError, assertSyntheticLabel, deriveView, validatePayload, verifyHistory, type EventRequest } from '@care-pathway/clinical-record';
 import { DEFAULT_POLICY_CONFIG, ROLES, decide, type Action, type PolicyConfig, type Resource, type Role, type Subject } from '@care-pathway/policy';
@@ -30,12 +30,17 @@ function tooManyFailures(now: number): boolean {
 // It exists only when TEST_CLINICAL_SCOPE is on, which the configuration refuses in production or with real data.
 const TEST_POLICY: PolicyConfig = { stepUpWindowMinutes: 5, clinicalScope: { 'record.read': ['clinician', 'nurse'], 'record.write': ['clinician'] } };
 
-interface Ctx { req: IncomingMessage; res: ServerResponse; config: AppConfig; services: ApiServices; correlationId: string; policy: PolicyConfig }
-interface Authed { claims: SessionClaims; subject: Subject; roles: Role[] }
+export interface Ctx { req: IncomingMessage; res: ServerResponse; config: AppConfig; services: ApiServices; correlationId: string; policy: PolicyConfig }
+export interface Authed { claims: SessionClaims; subject: Subject; roles: Role[] }
 
 async function authenticate(ctx: Ctx): Promise<Authed> {
   const token = bearerToken(ctx.req);
   if (!token) throw new HttpError(401, 'unauthenticated');
+  return authenticateToken(ctx, token);
+}
+
+/** Check an opaque session token (from a bearer header, or from the screens' cookie) and load who it belongs to. */
+export async function authenticateToken(ctx: Ctx, token: string): Promise<Authed> {
   let claims: SessionClaims;
   try {
     claims = await ctx.services.sessions.authenticate(token);
@@ -50,7 +55,7 @@ async function authenticate(ctx: Ctx): Promise<Authed> {
 }
 
 /** Decide, then perform the audit obligations the policy attaches (every decision is audited, allow or deny). */
-async function authorize(ctx: Ctx, a: Authed, action: Action, resource: Resource): Promise<{ allowed: boolean; reasons: readonly string[] }> {
+export async function authorize(ctx: Ctx, a: Authed, action: Action, resource: Resource): Promise<{ allowed: boolean; reasons: readonly string[] }> {
   const d = decide(a.subject, action, resource, { now: new Date().toISOString(), dataMode: ctx.config.dataMode }, ctx.policy);
   for (const o of d.obligations) {
     if (o.kind !== 'audit') continue;
@@ -64,9 +69,32 @@ async function authorize(ctx: Ctx, a: Authed, action: Action, resource: Resource
 
 const reply = (ctx: Ctx, status: number, body: unknown) => sendJson(ctx.res, status, body, ctx.config, ctx.correlationId);
 
+export function makeCtx(req: IncomingMessage, res: ServerResponse, config: AppConfig, services: ApiServices, correlationId: string): Ctx {
+  return { req, res, config, services, correlationId, policy: config.testClinicalScope ? TEST_POLICY : DEFAULT_POLICY_CONFIG };
+}
+
+/**
+ * The test sign-in, shared by the /v0 route and the screens so the rate limit, the audit entry and the synthetic-only rule are
+ * identical. Throws HttpError (400, 401 or 429). Returns the new session's tokens.
+ */
+export async function performTestLogin(services: ApiServices, supplied: unknown, tenantId: unknown, userId: unknown, deviceId: unknown, correlationId: string) {
+  if (!services.testLoginSecret) throw new HttpError(404, 'not_found');
+  const now = Date.now();
+  if (tooManyFailures(now)) throw new HttpError(429, 'too_many_attempts');
+  if (typeof supplied !== 'string' || !safeEqual(supplied, services.testLoginSecret)) { failures.push(now); throw new HttpError(401, 'unauthenticated'); }
+  if (typeof tenantId !== 'string' || !UUID.test(tenantId) || typeof userId !== 'string' || !UUID.test(userId) || typeof deviceId !== 'string' || !DEVICE.test(deviceId)) throw new HttpError(400, 'bad_request');
+  const user = await services.directory.getUser(tenantId, userId);
+  if (!user || !user.synthetic) { failures.push(now); throw new HttpError(401, 'unauthenticated'); }
+  const roles = await services.directory.rolesFor(tenantId, userId);
+  const sessionClass = roles.some((r) => PRIVILEGED_ROLES.includes(r)) ? 'privileged' : 'standard';
+  const t = await services.sessions.create({ userId, tenantId, deviceId, sessionClass, authAssurance: 'basic', deviceTrusted: true });
+  await services.audit.append(tenantId, { actorId: userId, action: 'auth.test_login', resourceType: 'session', resourceId: t.sessionId, outcome: 'success', correlationId });
+  return t;
+}
+
 /** Routes under /v0. The test-only routes exist only when a test-login secret is configured (synthetic environments). */
 export async function handleV0(req: IncomingMessage, res: ServerResponse, config: AppConfig, services: ApiServices, correlationId: string): Promise<void> {
-  const ctx: Ctx = { req, res, config, services, correlationId, policy: config.testClinicalScope ? TEST_POLICY : DEFAULT_POLICY_CONFIG };
+  const ctx = makeCtx(req, res, config, services, correlationId);
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
   const method = req.method ?? 'GET';
@@ -77,20 +105,9 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
     }
     if (path === '/v0/test/login') {
-      const now = Date.now();
-      if (tooManyFailures(now)) throw new HttpError(429, 'too_many_attempts');
       const body = await readJsonObject(req);
-      const supplied = req.headers['x-test-login-secret'];
-      if (typeof supplied !== 'string' || !safeEqual(supplied, services.testLoginSecret!)) { failures.push(now); throw new HttpError(401, 'unauthenticated'); }
-      const tenantId = body['tenantId']; const userId = body['userId']; const deviceId = body['deviceId'] ?? 'test-device';
-      if (typeof tenantId !== 'string' || !UUID.test(tenantId) || typeof userId !== 'string' || !UUID.test(userId) || typeof deviceId !== 'string' || !DEVICE.test(deviceId)) throw new HttpError(400, 'bad_request');
-      const user = await services.directory.getUser(tenantId, userId);
-      if (!user || !user.synthetic) { failures.push(now); throw new HttpError(401, 'unauthenticated'); }
-      const roles = await services.directory.rolesFor(tenantId, userId);
-      const sessionClass = roles.some((r) => PRIVILEGED_ROLES.includes(r)) ? 'privileged' : 'standard';
-      const t = await services.sessions.create({ userId, tenantId, deviceId, sessionClass, authAssurance: 'basic', deviceTrusted: true });
-      await services.audit.append(tenantId, { actorId: userId, action: 'auth.test_login', resourceType: 'session', resourceId: t.sessionId, outcome: 'success', correlationId });
-      return reply(ctx, 200, { tenantId, sessionId: t.sessionId, accessToken: t.accessToken, refreshToken: t.refreshToken, accessExpiresAt: t.accessExpiresAt, note: 'TEST LOGIN: no real authentication happened. Synthetic users only.' });
+      const t = await performTestLogin(services, req.headers['x-test-login-secret'], body['tenantId'], body['userId'], body['deviceId'] ?? 'test-device', correlationId);
+      return reply(ctx, 200, { tenantId: body['tenantId'], sessionId: t.sessionId, accessToken: t.accessToken, refreshToken: t.refreshToken, accessExpiresAt: t.accessExpiresAt, note: 'TEST LOGIN: no real authentication happened. Synthetic users only.' });
     }
     if (path === '/v0/test/step-up') {
       const a = await authenticate(ctx);
@@ -309,17 +326,9 @@ async function handleImports(ctx: Ctx, path: string, method: string): Promise<vo
 
   if (m[2] === 'decisions' && method === 'POST') {
     const body = await readJsonObject(ctx.req);
-    const kind = body['kind'];
-    if (typeof kind !== 'string' || !(DECISION_KINDS as readonly string[]).includes(kind)) throw new DecisionError('INVALID', `"kind" must be one of ${DECISION_KINDS.join(', ')}.`);
-    const d = await authorize(ctx, a, requiredAction(kind as (typeof DECISION_KINDS)[number]), { ...resource, id: importId });
-    if (!d.allowed) return deny(d);
-    const job = await store.get(tenantId, importId);
-    if (!job) throw new HttpError(404, 'not_found');
-    const valid = validateDecision(job.report, body);
-    const rec = await store.addDecision(tenantId, { importId, ...valid, decidedBy: a.claims.userId });
-    await audit('import.decision_recorded', importId, { kind: valid.kind });
-    const p = progress(job.report, await store.decisions(tenantId, importId));
-    return reply(ctx, 201, { decision: rec, progress: { ...brief(p), openItems: p.open.slice(0, 100) } });
+    const out = await recordImportDecision(ctx, a, importId, body);
+    if ('denied' in out) return deny(out.denied);
+    return reply(ctx, 201, { decision: out.decision, progress: { ...brief(out.progress), openItems: out.progress.open.slice(0, 100) } });
   }
 
   if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
@@ -331,4 +340,25 @@ async function handleImports(ctx: Ctx, path: string, method: string): Promise<vo
   const p = progress(job.report, decisions);
   if (m[2] === 'decisions') return reply(ctx, 200, { decisions, progress: { ...brief(p), openItems: p.open.slice(0, 100) } });
   return reply(ctx, 200, { import: await summary(job, p), report: job.report, progress: { ...brief(p), openItems: p.open.slice(0, 100) }, decisions: p.current });
+}
+
+
+/**
+ * Record a decision on a stored import: authorize (conflicts and duplicates are the owner's), load the import, check the decision
+ * against its report, store it, audit it. Used by the JSON route and by the screens. Throws HttpError or DecisionError.
+ */
+export type DecisionOutcome = { denied: { reasons: readonly string[] } } | { decision: ImportDecision; progress: Progress };
+export async function recordImportDecision(ctx: Ctx, a: Authed, importId: string, body: Record<string, unknown>): Promise<DecisionOutcome> {
+  const { store } = ctx.services.imports!;
+  const tenantId = a.claims.tenantId;
+  const kind = body['kind'];
+  if (typeof kind !== 'string' || !(DECISION_KINDS as readonly string[]).includes(kind)) throw new DecisionError('INVALID', `"kind" must be one of ${DECISION_KINDS.join(', ')}.`);
+  const d = await authorize(ctx, a, requiredAction(kind as (typeof DECISION_KINDS)[number]), { type: 'import', tenantId, id: importId });
+  if (!d.allowed) return { denied: { reasons: d.reasons } };
+  const job = await store.get(tenantId, importId);
+  if (!job) throw new HttpError(404, 'not_found');
+  const valid = validateDecision(job.report, body);
+  const decision = await store.addDecision(tenantId, { importId, ...valid, decidedBy: a.claims.userId });
+  await ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action: 'import.decision_recorded', resourceType: 'import', resourceId: importId, outcome: 'success', correlationId: ctx.correlationId, refs: { kind: valid.kind } });
+  return { decision, progress: progress(job.report, await store.decisions(tenantId, importId)) };
 }

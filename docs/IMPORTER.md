@@ -87,7 +87,18 @@ Storing is **opt-in**: the service stores imports only when `ALLOW_PATHWAY_CONTE
 | `POST /v0/imports/{id}/decisions` | Record a decision |
 | `GET /v0/imports/{id}/decisions` | The full history of decisions |
 
-Try it on the test environment with `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-imports.ps1` (see `docs/HOSTING_VOROA.md`, section 2F).
+Try it on the test environment with `powershell -ExecutionPolicy Bypass -File .\scripts\voroa-test-imports.ps1` (see `docs/HOSTING_VOROA.md`, section 2F), or review and decide in the browser (below).
+
+### The review screen (`/ui`)
+
+A first screen for the author and the clinical owner to review a stored import and make the decisions, without PowerShell. It shows what is left to decide (main pages to confirm, links proposed by name, links with several candidates, links to documents that are not in the upload, sections with several versions, sections with identical content), one form per item, a note field, the decisions that stand and the full history. Authors see the owner's items read-only and the other way round it is the clinical owner who decides conflicts and duplicates; reviewers can read only. Each form calls the same checks as the JSON route, so a decision about something not in the report is refused with a plain message.
+
+How it is built and why it is safe:
+- **No JavaScript at all.** Pages are plain forms; the content security policy (`default-src 'none'`, styles from the service only) allows no script, so a hostile file name cannot run anything. Every piece of text from an uploaded file is escaped and cleaned of control and direction characters.
+- **Test sign-in only.** Real sign-in does not exist yet, so the screen exists only when `TEST_LOGIN_SECRET` is set and storing is on. You choose a synthetic person and enter the test secret. Sessions are cookies the page cannot read (HttpOnly, SameSite=Strict, Secure over HTTPS); the access token is renewed from the refresh token, which is rotated, so a reused refresh token ends the session. Signing out ends the session on the server.
+- **Forged forms are refused.** Each form carries a token derived from the session and the server's secret, and a request from another site is refused (the Origin check falls back to the browser's `Sec-Fetch-Site` signal because some browsers send `Origin: null`).
+- **Checked in a real browser.** Chromium with the axe-core auditor found no WCAG 2.2 AA violations on the sign-in, list, review (as owner with every form, and as author on a phone width), refused-import and history pages; keyboard order is skip link, navigation, then each item's controls in turn; a phone width and 200% text need no sideways scrolling (tables scroll in their own focusable region). Two real defects were found this way and fixed: forms were refused because of `Origin: null`, and the environment banner sat outside any landmark. Automated checks for labels, captions, legends, unique ids and form tokens now run on every build.
+- **Not done:** Hindi, uploading from the screen, a review by the human-factors lead, and an audit with real assistive technology.
 
 ## Shared library and variants (stage 8)
 

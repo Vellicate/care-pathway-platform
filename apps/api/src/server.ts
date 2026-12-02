@@ -5,6 +5,7 @@ import type { AppConfig } from '@care-pathway/config';
 import type { DatabaseHealth } from '@care-pathway/adapters-postgres';
 import { sendJson } from './http.js';
 import { handleV0 } from './routes.js';
+import { handleUi } from './ui/ui.js';
 import type { ApiServices } from './services.js';
 
 export const SERVICE_VERSION = '0.0.1';
@@ -44,6 +45,11 @@ export function createApp(
     const incoming = req.headers['x-correlation-id'];
     const correlationId = typeof incoming === 'string' && CORRELATION.test(incoming) ? incoming : randomUUID();
     const route = routeFor(req.url);
+    const urlPath = (req.url ?? '').split('?')[0]!;
+    if (urlPath === '/ui' || urlPath.startsWith('/ui/')) {
+      if (!services) return sendJson(res, 404, { error: 'not_found' }, config, correlationId);
+      return handleUi(req, res, config, services, correlationId);
+    }
     if ((req.url ?? '').startsWith('/v0/')) {
       if (!services) return sendJson(res, 404, { error: 'not_found' }, config, correlationId);
       return handleV0(req, res, config, services, correlationId);
