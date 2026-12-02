@@ -65,7 +65,7 @@ console.log('');
 console.log(`HUBS (one proposal per folder; ${a.hubsNeedingConfirmation} of ${a.packages.length} need the author to confirm)`);
 for (const pk of a.packages.filter((x) => x.documents > 1)) {
   const h = pk.hub;
-  console.log(`  ${h.needsConfirmation ? 'CONFIRM ' : 'ok      '}${pk.name.slice(0, 44).padEnd(45)} -> ${(h.hub ? short(h.hub) : '(none)').slice(0, 34).padEnd(35)} ${h.rule === 'most_links' ? `most links: ${h.winner?.links}, next ${h.runnerUp?.links}` : h.rule}`);
+  console.log(`  ${h.needsConfirmation ? 'CONFIRM ' : 'ok      '}${pk.name.slice(0, 44).padEnd(45)} -> ${(h.hub ? short(h.hub) : h.rule === 'library' ? '(shared library, no hub)' : '(none)').slice(0, 34).padEnd(35)} ${h.rule === 'most_links' ? `most links: ${h.winner?.links}, next ${h.runnerUp?.links}` : h.rule}`);
 }
 const singles = a.packages.filter((x) => x.documents === 1).length;
 if (singles) console.log(`  (${singles} folder(s) with a single document: that document is the hub)`);

@@ -58,3 +58,12 @@ The synthetic-data test tier runs on Voroa with the limited application login (`
 |---|---|
 | D59 | "Jurisdiction and control in India" covers code hosting and CI. Interim rule and migration plan: `docs/CODE_HOSTING_INDIA.md`. The owner must accept the interim rule (development on GitHub with synthetic content only) |
 | D60 | Surendra Saxena owns platform operations (on-call, patching, restore drills). Open: whether the team plan resources it |
+
+## Update 2 Dec 2026: importer decisions
+
+| ID | Decision |
+|---|---|
+| D61 | The package manifest is named **`manifest.json`**, with **one in each package folder** (security lead). DP-06 called it `package.json`; that name is not accepted. The manifest's field list is still to be confirmed |
+| D62 | **Shared-library folders such as the checklists need no hub** (clinical owner). Implemented as: a folder where no document links to another is a shared library, with no hub and no question. Whether a library that has an index document (Annotation, Examinations) needs a hub is not yet decided |
+
+The product owner also reported on 2 Dec 2026 that the other importer decision groups (the importer limits and email-file policy, the placeholder declarations and Elbow Lt and Elbow Rt mapping, and the carried-over items including the interim GitHub rule) are resolved. The outcomes have not been given and are not recorded here; see `docs/OPEN_DECISIONS.md`.

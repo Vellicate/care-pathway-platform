@@ -1,5 +1,5 @@
 /**
- * Reads the optional package manifest (DP-06 section 4; the file name and format are for the security lead to confirm).
+ * Reads the optional package manifest (DP-06 section 4; file name and place decided in D61: manifest.json, one in each package folder).
  * Only the fields this stage needs are read; unknown fields are ignored; nothing in it is ever executed or followed.
  */
 export interface Manifest {
@@ -9,7 +9,8 @@ export interface Manifest {
   readonly placeholders: readonly { target: string; reason: string }[];
   readonly issues: readonly string[];
 }
-export const MANIFEST_NAMES = ['manifest.json', 'package.json'] as const;
+/** Decision D61: the manifest is named manifest.json and there is one in each package folder. */
+export const MANIFEST_NAMES = ['manifest.json'] as const;
 export const isManifestName = (base: string): boolean => (MANIFEST_NAMES as readonly string[]).includes(base.toLowerCase());
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.trim() !== '' && v.length <= max ? v.trim() : undefined);

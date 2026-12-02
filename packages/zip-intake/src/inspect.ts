@@ -120,7 +120,7 @@ export function inspectZip(buf: Buffer, limits: IntakeLimits, depth = 0): { repo
     if (MACRO.has(x)) { refuse('MACRO_FORMAT', `"${shown}" is a macro-enabled Office file, which is never accepted. Save it as a normal .docx without macros.`, e.name); continue; }
     if (LEGACY.has(x)) { refuse('LEGACY_FORMAT', `"${shown}" is an old binary Office format. Open it in Word and save it as .docx.`, e.name); continue; }
     if (x === '.docx' || (isManifestName(base(safe)) && safe.split('/').length <= 2)) { candidates.push({ entry: e, safe }); continue; }
-    refuse('FILE_TYPE', `"${shown}" is not a file type the importer accepts (only .docx Word files and an optional manifest.json or package.json at the top or inside a package folder).`, e.name);
+    refuse('FILE_TYPE', `"${shown}" is not a file type the importer accepts (only .docx Word files and an optional manifest.json at the top or inside a package folder).`, e.name);
   }
 
   if (totalUncompressed > limits.maxUncompressedBytes) refuse('TOO_LARGE_UNCOMPRESSED', `Unpacked, the upload would be ${mb(totalUncompressed)}; the limit is ${mb(limits.maxUncompressedBytes)}.`);

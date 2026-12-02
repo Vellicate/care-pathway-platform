@@ -84,9 +84,14 @@ describe('other hub rules', () => {
     expect(r).toMatchObject({ hub: 'Asthma/ASTHMA.docx', rule: 'name', needsConfirmation: true });
     expect(r.reason).toMatch(/but "Treatment.docx" has the most links/);
   });
-  it('asks on a tie, and when no document has any links', () => {
+  it('asks on a tie', () => {
     expect(detectHub({ name: 'P', documents: [d('P/a.docx', 3), d('P/b.docx', 3)] })).toMatchObject({ needsConfirmation: true, rule: 'most_links' });
-    expect(detectHub({ name: 'P', documents: [d('P/a.docx', 0), d('P/b.docx', 0)] })).toMatchObject({ hub: null, rule: 'none', needsConfirmation: true });
+  });
+  it('treats a folder where no document links to another as a shared library: no hub, no question (D62)', () => {
+    const r = detectHub({ name: 'Radiology checklist-Elbow', documents: [d('Radiology checklist-Elbow/Elbow X ray checklist-adult.docx', 0), d('Radiology checklist-Elbow/Elbow X ray checklist-paediatric.docx', 0)] });
+    expect(r).toMatchObject({ hub: null, rule: 'library', needsConfirmation: false });
+    expect(r.reason).toMatch(/shared library/);
+    expect(analyseUpload([doc('Checklists/A.docx'), doc('Checklists/B.docx')]).hubsNeedingConfirmation).toBe(0);
   });
   it('handles an empty package and several name matches', () => {
     expect(detectHub({ name: 'P', documents: [] })).toMatchObject({ rule: 'none', hub: null });
@@ -204,7 +209,7 @@ describe('in the importer pipeline', () => {
     expect(r.analysis!.links.counts).toMatchObject({ resolved: 1, unresolved: 1 });
     expect(JSON.stringify(r.analysis)).not.toContain('treatment'); // no document text
   });
-  it('reads a manifest inside the package folder: its hub and its declared placeholders', () => {
+  it('reads manifest.json inside the package folder: its hub and its declared placeholders', () => {
     const hub = withLinks([{ id: 'rId1', target: 'Elsewhere.docx' }], p(t('x ') + link('rId1', 'e')));
     const r = run({ 'Pack/A.docx': docx(p(t('a'))), 'Pack/B.docx': hub, 'Pack/manifest.json': Buffer.from(JSON.stringify({ hub: 'A.docx', placeholders: [{ target: 'Elsewhere', reason: 'pending' }] })) });
     expect(r.accepted).toBe(true);

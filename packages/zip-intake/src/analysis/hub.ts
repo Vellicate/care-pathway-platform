@@ -3,14 +3,14 @@ import { fileKey, looseKey, packageNameCandidates } from './keys.js';
 /**
  * Hub detection (DP-04 section 2). Rule order: (1) a manifest that names the hub; (2) the document whose name matches the
  * package (case, punctuation and a trailing " copy" ignored); (3) the document with the most outbound links. A single
- * document is trivially the hub. If rule 3 decides, or rules 2 and 3 disagree, the AUTHOR MUST CONFIRM, and the report
+ * document is trivially the hub; a folder where no document links to another is a shared library and needs no hub (D62). If rule 3 decides, or rules 2 and 3 disagree, the AUTHOR MUST CONFIRM, and the report
  * shows the winner, the runner-up and the margin. Never silent.
  */
 export interface HubCandidate { readonly path: string; readonly links: number }
 export interface HubDecision {
   readonly package: string;
   readonly hub: string | null;
-  readonly rule: 'manifest' | 'name' | 'only_document' | 'most_links' | 'none';
+  readonly rule: 'manifest' | 'name' | 'only_document' | 'most_links' | 'library' | 'none';
   readonly needsConfirmation: boolean;
   readonly reason: string;
   readonly winner: HubCandidate | null;
@@ -52,7 +52,8 @@ export function detectHub(pkg: { name: string; documents: readonly HubCandidate[
   }
   if (byName.length > 1) return mk('most_links', winner, true, `Several documents are named like the package (${byName.map((d) => base(d.path)).join(', ')}), so the one with the most links is proposed. Please confirm.`);
 
-  if (winner!.links === 0) return mk('none', null, true, 'No document links to any other, and none is named like the package. If this folder is a shared library no hub is needed; otherwise please choose the hub.');
+  // Decision D62: a folder of independent sections (for example a set of checklists) is a shared library and needs no hub.
+  if (winner!.links === 0) return mk('library', null, false, 'No document links to any other, so this folder is a shared library of independent sections and needs no hub.');
   if (tied) return mk('most_links', winner, true, `"${base(winner!.path)}" and "${base(runnerUp!.path)}" tie on links (${winner!.links}). Please choose the hub.`);
   return mk('most_links', winner, true, `No document is named like the package; "${base(winner!.path)}" has the most links (${winner!.links}; the next has ${runnerUp!.links}). Please confirm.`);
 }

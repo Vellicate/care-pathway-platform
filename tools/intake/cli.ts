@@ -50,7 +50,7 @@ const list = (title: string, items: { message: string }[]) => {
 if (report.accepted && report.analysis) {
   const a = report.analysis; const c = a.links.counts;
   console.log(`\nHUBS: ${a.packages.length} package(s); ${a.hubsNeedingConfirmation} need you to confirm the proposed hub`);
-  for (const pk of a.packages) console.log(`  ${pk.hub.needsConfirmation ? 'CONFIRM ' : 'ok      '}${pk.name.slice(0, 40).padEnd(41)} -> ${(pk.hub.hub ?? '(none)').split('/').pop()}${pk.hub.needsConfirmation ? `   (${pk.hub.reason})` : ''}`.slice(0, 230));
+  for (const pk of a.packages) console.log(`  ${pk.hub.needsConfirmation ? 'CONFIRM ' : 'ok      '}${pk.name.slice(0, 40).padEnd(41)} -> ${(pk.hub.hub ?? (pk.hub.rule === 'library' ? '(shared library, no hub)' : '(none)')).split('/').pop()}${pk.hub.needsConfirmation ? `   (${pk.hub.reason})` : ''}`.slice(0, 230));
   const l = a.library;
   console.log(`SHARED SECTIONS: ${l.reuse.length} reused unchanged, ${l.conflicts.length} conflicts (same name, different content), ${l.separateLibraries.length} drawing-versus-form names kept apart, ${l.duplicates.length} duplicate group(s) under different names`);
   console.log(`LINKS: ${a.links.total} in total, none followed: ${c.resolved} resolve inside the upload, ${c.proposed} proposed by name (you confirm), ${c.ambiguous} with several candidates, ${c.unresolved} with no match${c.placeholder ? `, ${c.placeholder} declared placeholders` : ''}; ${c.navigation} go to the pathway list, ${c.reference} are web references`);
