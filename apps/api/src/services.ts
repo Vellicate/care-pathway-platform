@@ -25,7 +25,7 @@ export interface ApiServices {
   /** The clinical record shell (patients, encounters, append-only history). Without it the record routes answer 404. */
   readonly records?: RecordStore;
   /** The importer's safe intake (checks an uploaded ZIP in a sandbox). Without it the route answers 404. */
-  readonly intake?: { readonly maxBytes: number; run(zip: Buffer): Promise<IntakeOutcome> };
+  readonly intake?: { readonly maxBytes: number; run(zip: Buffer, uploadName?: string): Promise<IntakeOutcome> };
   /** Present only in synthetic test environments: enables the test login. */
   readonly testLoginSecret?: string;
 }

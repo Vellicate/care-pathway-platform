@@ -15,13 +15,13 @@ function parseLimits(json: string): IntakeLimits {
 }
 
 try {
-  const [zipPath, scratch, limitsJson] = process.argv.slice(2);
+  const [zipPath, scratch, limitsJson, uploadName] = process.argv.slice(2);
   if (!zipPath || !scratch || !limitsJson) throw new Error('usage: worker <zip> <scratch> <limits>');
   const limits = parseLimits(limitsJson);
   // Refuse to even read a file bigger than the limit (the report would say so; the size check needs only the length).
   const size = statSync(zipPath).size;
   const zip = size > limits.maxCompressedBytes * 2 ? Buffer.alloc(0) : readFileSync(zipPath);
-  const report = runIntake(zip, limits, scratch);
+  const report = runIntake(zip, limits, scratch, { uploadName: (uploadName ?? '').slice(0, 120) });
   process.stdout.write(JSON.stringify(report) + '\n');
 } catch (e) {
   process.stderr.write(`worker error: ${e instanceof Error ? e.name : 'unknown'}\n`);

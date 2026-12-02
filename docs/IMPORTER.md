@@ -1,6 +1,6 @@
 # ZIP importer: safe intake (stages 1 to 3 of DP-04)
 
-**Status (2 Dec 2026):** stages 1 to 5 are built and tested: intake checks, safe extraction, the sandbox, a strict XML reader, and reading each Word file into the canonical form with provenance and a content hash. Nothing is stored yet: an upload is checked, reported on, and discarded ("dry run"). Hub detection, link resolution, the shared library, candidate rules and the review workflow (stages 6 to 13) are later.
+**Status (2 Dec 2026):** stages 1 to 7 are built and tested: intake checks, safe extraction, the sandbox, a strict XML reader, reading each Word file into the canonical form with provenance and a content hash, hub detection and link resolution. Nothing is stored yet: an upload is checked, reported on, and discarded ("dry run"). Proposals are only proposals, because there is nowhere yet to record the author's confirmations. The shared library and variants, candidate rules, the review workflow and release (stages 8 to 13) are later.
 
 ## What it does
 
@@ -23,7 +23,7 @@ Two implementation details for review: (1) the per-entry ratio rule ignores entr
 
 ## Accepted and refused
 
-- **Accepted:** `.docx` Word files, and a top-level `manifest.json`.
+- **Accepted:** `.docx` Word files, and an optional manifest (`manifest.json` or `package.json`) at the top or inside a package folder (the design's recommended layout puts one in each package folder; the design uses both file names, which the security lead should settle).
 - **Ignored with a report line:** operating-system clutter (`__MACOSX`, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`) and Word lock files (`~$...`).
 - **Refused with a plain reason:** email files (`.eml`, `.msg`; they carry personal addresses), macro-enabled and old binary Office files, other archive types, links and device files, encrypted entries, ZIP64, unusual compression, any other file type.
 - **A nested ZIP** (owner rule PTH-01) is opened under tightened limits only to prove it adds nothing: every file in it must be byte-for-byte identical to a file already in the upload, in which case it is dropped with a report line; otherwise it is refused. Two levels deep is always refused.
@@ -53,6 +53,20 @@ Enforced: a separate process; an **empty environment** (it cannot see database a
 Each Word file becomes an ordered list of elements, every one with provenance (file, file hash, paragraph, run): **headings and paragraphs**; **dropdowns** (label from the nearest preceding text, options in order, default, the "Select:" placeholder stripped and noted); **laterality selectors** (a dropdown whose options are Right, Left and optionally Both); **text fields** and **checkboxes**; **links** (relative, absolute or local path, anchor with a check that the bookmark exists; the raw target and the percent-decoded one are both kept); **references** (web addresses); **tables**; **pictures** (hash, size, dimensions, type; an externally linked picture is recorded, not fetched). It reads the legacy form fields the corpus uses and, for later, content controls (not verified against real documents: the corpus has none). Formatting, comments and metadata are ignored. A **content hash** over the normalised content (not formatting, whitespace or file name) identifies sameness: same hash means same content.
 
 One finding about the real files: in the annotation documents, the compatibility wrapper's preferred branch holds only ink strokes and the actual picture (a rendered PNG) is in its fallback branch, so the reader takes the picture from the fallback when the preferred branch has none.
+
+## Hub detection and link resolution (stages 6 and 7)
+
+**Packages.** Files are grouped by their top-level folder (files at the top of the ZIP form one package named after the ZIP). Material the owner has set aside (the presentations index, D52) is listed and never imported, and its own links are left out.
+
+**Hub (DP-04 section 2).** Rule order: a manifest naming the hub; the document named like the package (case, punctuation and a trailing " copy" ignored; the part after the last hyphen counts too, so "Headache with high risk features- Glaucoma" is Glaucoma); the document with the most links. A single document is the hub. If the most-links rule decides, or the rules disagree, **the author must confirm**, and the report gives the winner, the runner-up and the margin. A manifest that names a missing file is reported, not trusted.
+
+**Links (DP-04 section 5).** Nothing is ever followed. A relative link that resolves inside the upload is accepted (case, fragment and percent-encoding ignored). A relative link that does not resolve, and every absolute or local-path link, gets a **proposal** from the file name (exact name after normalisation; the same library breaks a tie; several candidates are all listed and none is chosen). No match is **unresolved** and blocks release unless the target is a **declared placeholder** (from the manifest, with a reason). A link to the presentations index is navigation to the app's pathway list. Web addresses are references. A document that links to its own file resolves to itself, noted as such.
+
+**Checked against the design's own dry-run table** (a test reproduces it): Trauma, Pneumonia and Glaucoma need no question; Headache (Meningitis), the Headache hub folder, Carbon monoxide, Wound and Unconscious patient each ask the author to confirm, which is the design's five. The Carotid folder has one document, so it is the hub. 
+
+**Real folders (the delivered ZIP).** Trauma, Pneumonia, Glaucoma, Generic, POCUS in ED and the main Radiology checklist need no question; Headache (Meningitis, 15 links, next 8), Carbon monoxide (18, next 9) and the Headache hub folder (16, next 7) ask for confirmation, as do the Annotation and Examinations libraries and the checklist folders with no links at all (a shared library needs no hub; the author declares it). The Wound and Unconscious patient folders arrived only as email files, so they could not be checked against real documents. Of 298 links in the imported files: **186 resolve inside the upload, 68 are proposed by name, 3 have several candidates (Face, Monitor, Nose), and 15 links to 13 distinct documents match nothing anywhere** (alcohol related liver disease, Bohler's angle, acute aortic dissection, adult neck injury, cervical spine, Elbow Lt and Elbow Rt, giant cell arteritis, hand Hx and Ex, pulmonary oedema management, quadrants of abdomen, radiological investigation in carotid artery dissection, spontaneous pneumothorax). The design expects 14 declared placeholders; the missing one is presumably in the Wound folders. 6 links go to the presentations index and 20 are web references. 
+
+**Two findings.** (1) In the delivered layout only 186 of 211 relative links resolve by path: the authors wrote them in their own folder arrangement (`facial trauma/eye.docx` is now `Trauma/EYE.docx`), so the design's "all relative links resolve" describes the re-packaged corpus; the name-matching proposals cover the difference. (2) The design's hub link counts count only hyperlink elements; the reader also reads links written as field codes, so three counts are one higher (Headache hub 16 against 15, Carbon monoxide 18 against 17, a References document 8 against 7). Winners and margins are unchanged.
 
 ## Result on the real corpus (2 Dec 2026)
 
@@ -92,6 +106,8 @@ To import the whole corpus, remove the seven `.eml` files (they are email wrappe
 |---|---|---|
 | 1 | Confirm the production limits, the two implementation details above, and the XML and picture limits (10 MB and 10,000 pixels a side) | Security lead |
 | 5 | Decide the eight same-name, different-content conflicts and confirm the five identical-content groups listed by `npm run corpus` | Clinical owner |
+| 6 | Settle the manifest file name (`manifest.json` in the importer, `package.json` in DP-06) and format, and where it sits | Security lead |
+| 7 | Declare the placeholder documents (the 13 listed above, plus the Wound folders' links) with reasons, and map Elbow Lt and Elbow Rt to the lateral and medial drawings | Dr. Suresh's Team |
 | 2 | Confirm that email files are refused outright (the delivered corpus contains seven) and how authors should supply attachments | Product owner, Dr. Suresh's Team |
 | 3 | Production sandbox: read-only root, disk quota and no-network policy come from the chosen platform (ADR-028) | Platform operations |
 | 4 | Where the original upload is kept (object storage port, encryption, retention) before stage 4 | Architecture lead |

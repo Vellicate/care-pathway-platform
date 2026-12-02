@@ -7,3 +7,4 @@ export * from './extract.js';
 export * from './pipeline.js';
 export * from './sandbox.js';
 export * from './canonical/index.js';
+export * from './analysis/index.js';

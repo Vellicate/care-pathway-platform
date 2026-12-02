@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { DOCX_LIMITS, TEST_TIER_LIMITS, parseDocx, readCentralDirectory, readEntryData } from '@care-pathway/zip-intake';
+import { DOCX_LIMITS, TEST_TIER_LIMITS, analyseUpload, parseDocx, readCentralDirectory, readEntryData, type AnalysedDocument } from '@care-pathway/zip-intake';
 
 /**
  * What the importer finds in a set of Word files, in plain numbers. Reads a ZIP (not subject to the upload rules: this is
@@ -18,12 +18,16 @@ const tot = { docs: 0, paragraphs: 0, words: 0, dropdowns: 0, laterality: 0, pla
 const optionSets = new Set<string>(); const imageHashes = new Set<string>();
 const byContent = new Map<string, string[]>(); const byName = new Map<string, Set<string>>();
 const refused: string[] = []; let issues = 0; let emptyLabels = 0; let duplicateFiles = 0;
+const forAnalysis: AnalysedDocument[] = [];
 for (const e of entries) {
   const data = readEntryData(zip, e, Math.max(TEST_TIER_LIMITS.maxSingleFileBytes, DOCX_LIMITS.maxEntryBytes));
   const sha = createHash('sha256').update(data).digest('hex');
-  if (seen.has(sha)) { duplicateFiles++; continue; }
+  const repeat = seen.has(sha);
+  if (repeat) duplicateFiles++;
   seen.add(sha);
   const r = parseDocx(data, e.name);
+  if (r.document) forAnalysis.push({ path: e.name.replace(/\\/g, '/'), elements: r.document.elements });
+  if (repeat) continue;
   if (!r.document) { refused.push(`${e.name}: ${r.problems.map((p) => p.message).join(' ')}`); continue; }
   const d = r.document; const s = d.stats;
   tot.docs++; tot.paragraphs += s.paragraphs; tot.words += s.words; tot.dropdowns += s.dropdowns; tot.laterality += s.lateralitySelectors; tot.placeholders += s.placeholdersStripped;
@@ -63,4 +67,26 @@ sameContent.slice(0, 8).forEach((g) => console.log(`    - ${g.slice(0, 4).join('
 console.log(`  Same name, different content: ${conflicts.length} name(s) (conflicts needing an owner decision).`);
 conflicts.slice(0, 15).forEach(([n, h]) => console.log(`    - ${n}  (${h.size} versions)`));
 if (refused.length) { console.log(''); console.log(`REFUSED (${refused.length})`); refused.slice(0, 10).forEach((r, i) => console.log(`  ${i + 1}. ${r}`)); }
+
+const uploadName = (file.split(/[\\/]/).pop() ?? 'upload').replace(/\.zip$/i, '');
+const a = analyseUpload(forAnalysis, { uploadName });
+const c = a.links.counts;
+const short = (p: string) => p.split('/').pop() ?? p;
+console.log('');
+console.log(`HUBS (one proposal per folder; ${a.hubsNeedingConfirmation} of ${a.packages.length} need the author to confirm)`);
+for (const pk of a.packages.filter((x) => x.documents > 1)) {
+  const h = pk.hub;
+  console.log(`  ${h.needsConfirmation ? 'CONFIRM ' : 'ok      '}${pk.name.slice(0, 44).padEnd(45)} -> ${(h.hub ? short(h.hub) : '(none)').slice(0, 34).padEnd(35)} ${h.rule === 'most_links' ? `most links: ${h.winner?.links}, next ${h.runnerUp?.links}` : h.rule}`);
+}
+const singles = a.packages.filter((x) => x.documents === 1).length;
+if (singles) console.log(`  (${singles} folder(s) with a single document: that document is the hub)`);
+if (a.setAside.length) console.log(`  Set aside, not imported: ${a.setAside.map((x) => short(x.path)).join(', ')} (links to it open the app's pathway list)`);
+console.log('');
+console.log(`LINKS (${a.links.total} in the imported files; none followed)`);
+console.log(`  Resolve inside the upload:      ${c.resolved}`);
+console.log(`  Proposed by name, to confirm:   ${c.proposed}`);
+console.log(`  Several candidates, author picks: ${c.ambiguous}${a.links.ambiguousNames.length ? `  (${a.links.ambiguousNames.map((x) => x.name.replace(/\.docx$/i, '')).join(', ')})` : ''}`);
+console.log(`  No match anywhere:              ${c.unresolved}  (${a.links.unresolvedNames.length} distinct documents: candidates for declared placeholders)`);
+console.log(`  Navigation to the pathway list: ${c.navigation}; web references: ${c.reference}; anchors ok/broken: ${c.anchor_ok}/${c.anchor_missing}`);
+a.links.unresolvedNames.slice(0, 25).forEach((u) => console.log(`    - ${u.name} (${u.links})`));
 console.log('\nNothing was stored or changed.');

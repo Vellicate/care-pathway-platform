@@ -101,7 +101,7 @@ if (pool) {
   const workerPath = process.env['INTAKE_WORKER_PATH'] ?? join(dirname(fileURLToPath(import.meta.url)), 'intake-worker.mjs');
   const limits = config.env === 'production' ? PRODUCTION_LIMITS : TEST_TIER_LIMITS;
   const intakeEnabled = existsSync(workerPath);
-  if (intakeEnabled) services = { ...services, intake: { maxBytes: limits.maxCompressedBytes, run: (zip) => intakeInSandbox(zip, limits, { workerPath, isolateNetwork: true }) } };
+  if (intakeEnabled) services = { ...services, intake: { maxBytes: limits.maxCompressedBytes, run: (zip, uploadName) => intakeInSandbox(zip, limits, { workerPath, isolateNetwork: true }, uploadName) } };
   log('info', 'importer intake', { enabled: intakeEnabled, maxUploadMb: Math.round(limits.maxCompressedBytes / 1048576), networkIsolationAvailable: networkIsolationAvailable() });
   log('info', 'protected routes enabled', { testLogin: config.testLoginEnabled, testClinicalScope: config.testClinicalScope });
 } else if (config.testLoginEnabled) {
