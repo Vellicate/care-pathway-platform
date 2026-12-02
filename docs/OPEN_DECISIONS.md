@@ -9,7 +9,7 @@ D74 storing imports switched on in the test tier (N1 settled by the owner's acti
 | # | Decision or input | Owner | Blocks | Note |
 |---|---|---|---|---|
 | C2 | Who may upload and approve packages; tenant packages versus a global library (D33) | Dr. Suresh's Team | The final permissions on stored imports | Built meanwhile on the existing roles: authors and the clinical owner upload; authors and the clinical owner decide hubs and links; only the clinical owner decides section conflicts and duplicates; authors, reviewers and the owner read. Imports belong to one tenant |
-| C5 | What counts as "advice inside a Yes label" (AT-06) | Clinical owner | The warning | You agreed that the simple definition over-catches; I still need the definition |
+| C5 | ~~What counts as "advice inside a Yes label"~~ **Built on the design's wording** (a "Yes" label followed by text; a warning). See S6 for the one detail that is left. Original question: (AT-06) | Clinical owner | The warning | You agreed that the simple definition over-catches; I still need the definition |
 | C8 | Platform strategy (D28) and iPadOS; minimum OS and browser versions (D55); the test hardware list (DQ-02) | Architecture lead | The platform spike and client build | The spike cannot run without the hardware list |
 | C7 | The rest of authentication (D35): assurance targets, session lifetimes, administrator controls, identity-proofing method, provider choice | Security lead | Real sign-in | DQ-10 defaults decided (D70) |
 
@@ -30,6 +30,13 @@ D74 storing imports switched on in the test tier (N1 settled by the owner's acti
 | S3 | ~~Uploading from the screen~~ **Built** (an "Add a ZIP" form on the list page). Please try it with your own ZIPs. The limit is 25 MB on the test tier (your corpus ZIP is 13.9 MB) | Authors | Tell me if it should accept something else or say more while it checks |
 | S4 | The human-factors lead's name (D54, DQ-05) and an accessibility audit by an outside auditor (DQ-14) before this is used beyond testing | Dr. Suresh's Team, product owner | Automated checks pass; an audit with real assistive technology is a separate step |
 | S5 | The test sign-in must be replaced by the real sign-in (passkeys, D70) before anyone but testers uses a screen | Security lead | Part of C7 |
+
+## C3. New questions from candidate rules
+| # | Question | Owner | Note |
+|---|---|---|---|
+| S6 | Which "Yes" labels count as advice? The design says 44 option sets. The importer finds 43 with "Yes." only, 45 with "Yes." or a colon, and 48 with any separator (it shows 48 and 43). The extra five are labels such as "Yes-Consider hypokalaemia.", "YES: Immobilize in a POP even with a normal x ray" and "YES- X ray indicated" | Clinical owner | Please say whether those count; the warning follows your answer |
+| S7 | The local anaesthetic calculation is a blocker (a dose stated as 3 ml/kg whose worked examples only work as 3 mg/kg). Which is right, and who corrects the two Wound documents? | Dr. Suresh's Team (clinical owner) | I have not decided the clinical answer; the importer only reports the contradiction. This is I-01/D49 |
+| S8 | The capillary-refill label conflict (polarity, ZIP-10), which also blocks release in the design. I found the likely instance: in the Trauma primary survey, the question `CRT<2 secs` has the option `Yes. Needs IV fluids`. A capillary refill under 2 seconds is the normal range, so a Yes that advises IV fluids reads as the opposite. Is this the conflict, and which way should it read? | Dr. Suresh's Team (clinical owner) | The importer cannot tell which way a threshold points; the owner declares the polarity of each Yes/No question (ZIP-10). That declaration step is not built yet, so this is not yet a blocker in the importer |
 
 ## D. Hosting and sovereignty (ADR-028), all still open except D9
 | # | Decision or input | Owner | Note |

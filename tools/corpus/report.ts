@@ -93,4 +93,13 @@ for (const c of lib.conflicts) {
 console.log(`  Separate libraries (the same name as a drawing and as a form): ${lib.separateLibraries.length}${lib.separateLibraries.length ? '  (' + lib.separateLibraries.map((x) => x.name).join(', ') + ')' : ''}`);
 console.log(`  Duplicates under different names (to confirm): ${lib.duplicates.length} group(s)`);
 lib.duplicates.slice(0, 8).forEach((d) => console.log(`    - ${d.files.map((f) => short(f).replace(/\.docx$/i, '')).join('  =  ')}`));
+
+const cd = a.candidates;
+const TL: Record<string, string> = { scoring: 'Scores and scoring structures', criteria_list: 'Criteria lists with an outcome', threshold: 'Numbers and thresholds in questions', dose_regimen: 'Doses and regimens', formula: 'Formulas and worked examples', advice_in_option: 'Advice inside an option label', conditional: 'Conditional instructions' };
+console.log('');
+console.log(`CANDIDATE RULES (listed only; nothing is approved or run): ${cd.candidates.length} found`);
+for (const t of Object.keys(TL)) { const list = cd.candidates.filter((c) => c.type === t); console.log(`  ${TL[t]!.padEnd(38)} ${String(list.length).padStart(4)}  in ${new Set(list.map((c) => c.file)).size} document(s)`); }
+console.log(`  Advice inside a "Yes" label: ${cd.adviceOptionSets.total} different option sets (${cd.adviceOptionSets.yesPeriod} use "Yes." exactly); the design expects 44`);
+console.log(`  BLOCKERS: ${cd.blockers}${cd.blockers ? '' : ' (none)'}`);
+cd.candidates.filter((c) => c.severity === 'blocker').forEach((c) => console.log(`    - ${c.file}: ${c.issues[0]}`));
 console.log('\nNothing was stored or changed.');

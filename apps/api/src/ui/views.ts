@@ -1,5 +1,5 @@
 import { conflictSubject, linkSubject, type ImportDecision, type ImportJob, type OpenItem, type Progress } from '@care-pathway/imports';
-import { fileKey, type DuplicateGroup, type LinkFinding, type PackageAnalysis, type SharedSection } from '@care-pathway/zip-intake';
+import { CANDIDATE_TYPES, fileKey, type CandidateReport, type CandidateType, type DuplicateGroup, type LinkFinding, type PackageAnalysis, type SharedSection } from '@care-pathway/zip-intake';
 import { baseName, disp, esc, fmtTime, folderOf, layout, type Flash } from './html.js';
 import { userLabel } from './users.js';
 
@@ -29,6 +29,7 @@ export function messagePage(banner: string | null, user: PageUser | undefined, t
 
 const statusOf = (job: ImportJob, p: Progress) =>
   job.status === 'refused' ? '<span class="status refused"><span aria-hidden="true">✖</span> Refused</span>'
+    : p.blockers > 0 ? `<span class="status refused"><span aria-hidden="true">✖</span> Cannot be released: ${p.blockers} blocker${p.blockers === 1 ? '' : 's'}</span>`
     : p.ready ? '<span class="status ready"><span aria-hidden="true">✔</span> Ready</span>'
       : `<span class="status open"><span aria-hidden="true">●</span> ${p.open.length} left to decide</span>`;
 
@@ -141,6 +142,38 @@ ${radio(c, 'different', 'No, they are different sections that happen to look ali
 ${can ? form(c, 'duplicate', d.contentHash, inner) : locked('Only the clinical owner decides this.')}</div>`;
 }
 
+const TYPE_LABEL: Record<CandidateType, string> = {
+  scoring: 'Scores and scoring structures', criteria_list: 'Criteria lists with an outcome', threshold: 'Numbers and thresholds in questions', dose_regimen: 'Doses and regimens',
+  formula: 'Formulas and worked examples', advice_in_option: 'Advice carried inside an option label', conditional: 'Conditional instructions',
+};
+const numText = (n: { value: string; unit: string; comparator?: string }) => `${n.comparator ?? ''}${n.value}${n.unit ? ` ${n.unit}` : ''}`;
+
+/** Issues that block release: shown first, because the document must be corrected and uploaded again. */
+function blockersSection(cands: CandidateReport | undefined): string {
+  const list = cands?.candidates.filter((c) => c.severity === 'blocker') ?? [];
+  if (list.length === 0) return '';
+  return `<h2 id="issues">Issues to fix before release (${list.length})</h2>
+<div class="flash error" role="alert"><strong>Cannot be released.</strong> ${list.length === 1 ? 'This blocker' : 'These blockers'} cannot be decided on this screen: correct the document and upload the ZIP again.</div>
+${list.map((c) => `<div class="item" role="group" aria-label="Blocker in ${disp(baseName(c.file), 60)}"><h3>${disp(baseName(c.file), 80)} <span class="small">in ${disp(folderOf(c.file), 60)}</span></h3>${c.issues.map((i) => `<p>${disp(i, 500)}</p>`).join('')}<p class="why">The text found:</p><p class="path">${disp(c.source, 400)}</p></div>`).join('')}`;
+}
+
+/** Everything the importer found that looks like a rule or a calculation. Listed only: nothing is approved and nothing is run. */
+function candidatesSection(cands: CandidateReport | undefined): string {
+  if (!cands) return '';
+  const total = cands.candidates.length;
+  if (total === 0) return '<h2 id="rules">Rules and calculations found</h2><p>None were found in the text.</p>';
+  const rows = CANDIDATE_TYPES.filter((t) => cands.counts[t] > 0);
+  const summary = wrap('Candidate rules by type', `<table><caption>What was found, by type</caption><thead><tr><th scope="col">Type</th><th scope="col">Found</th></tr></thead><tbody>${rows.map((t) => `<tr><th scope="row">${esc(TYPE_LABEL[t])}</th><td>${cands.counts[t]}</td></tr>`).join('')}</tbody></table>`);
+  const details = rows.map((t) => {
+    const items = cands.candidates.filter((c) => c.type === t);
+    const shown = items.slice(0, 40);
+    return `<details><summary>${esc(TYPE_LABEL[t])} (${items.length})</summary>${t === 'advice_in_option' ? `<p class="small">${cands.adviceOptionSets.total} different option set${cands.adviceOptionSets.total === 1 ? '' : 's'}; ${cands.adviceOptionSets.yesPeriod} of them ${cands.adviceOptionSets.yesPeriod === 1 ? 'uses' : 'use'} &ldquo;Yes.&rdquo; exactly. Each is a warning: advice should be separate from the answer.</p>` : ''}${wrap(`Candidates: ${TYPE_LABEL[t]}`, `<table><caption>${esc(TYPE_LABEL[t])}</caption><thead><tr><th scope="col">Document</th><th scope="col">Text found</th><th scope="col">Numbers</th></tr></thead><tbody>${shown.map((c) => `<tr><td>${disp(baseName(c.file), 60)}</td><td>${disp(c.source, 220)}</td><td>${c.numbers.slice(0, 6).map((n) => esc(numText(n))).join(', ')}</td></tr>`).join('')}</tbody></table>`)}${items.length > shown.length ? `<p class="small">And ${items.length - shown.length} more (the full list is in the stored report).</p>` : ''}</details>`;
+  }).join('');
+  return `<h2 id="rules">Rules and calculations found (${total})</h2>
+<p><strong>Listed only.</strong> These were found in the text. None is approved and nothing is ever run. The clinical owner turns a candidate into a rule in a later step.${cands.warnings ? ` ${cands.warnings} warning${cands.warnings === 1 ? '' : 's'}: option labels that carry advice.` : ''}${cands.truncated ? ' The list was cut at its limit.' : ''}</p>
+${summary}${details}`;
+}
+
 const describeChoice = (d: Pick<ImportDecision, 'kind' | 'choice'>): string => {
   const ch = d.choice as Record<string, unknown>;
   switch (d.kind) {
@@ -169,7 +202,7 @@ export function importPage(banner: string | null, user: PageUser, job: ImportJob
   const linkOf = (o: string) => p.open.filter((i) => i.kind === 'link' && findings.get(i.subject)?.outcome === o);
 
   const progressBar = `<div class="bar" id="progress"><progress max="${p.total}" value="${p.decided}" aria-label="Decisions made"></progress><span>${p.decided} of ${p.total} decided</span></div>`;
-  let body = `${head}<h2 id="open-items">${p.ready ? 'Nothing left to decide' : 'What is left to decide'}</h2>${progressBar}`;
+  let body = `${head}${blockersSection(a.candidates)}<h2 id="open-items">${p.ready ? 'Nothing left to decide' : p.open.length === 0 ? 'No decisions are left' : 'What is left to decide'}</h2>${progressBar}`;
   if (p.incomplete) body += '<p class="flash error" role="alert">This import has more links than can be listed here, so it cannot be finished from this screen.</p>';
   if (p.ready) body += '<p class="flash ok" role="status"><strong>Ready.</strong> Every hub, link, section conflict and duplicate has a decision.</p>';
   const section = (title: string, items: string[]) => (items.length ? `<h3 class="sect">${esc(title)} (${items.length})</h3>${items.join('')}` : '');
@@ -186,6 +219,8 @@ export function importPage(banner: string | null, user: PageUser, job: ImportJob
     const about = d.kind === 'link' ? (f ? `Link in ${baseName(f.from)} to ${baseName(decoded(f.target))}` : 'A link') : d.kind === 'duplicate' ? 'Identical sections' : d.kind === 'conflict' ? `Section ${d.subject.split('|')[0]}` : `${d.kind === 'hub' ? 'Main page of' : 'Folder'} ${d.subject}`;
     return `<tr><td>${disp(about, 120)}</td><td>${disp(describeChoice(d), 200)}${d.note ? `<br><span class="small">Note: ${disp(d.note, 200)}</span>` : ''}</td><td>${esc(userLabel(d.decidedBy))}</td><td>${esc(fmtTime(d.decidedAt))}</td></tr>`;
   }).join('')}</tbody></table>`)}</details><p><a href="/ui/imports/${esc(job.id)}/history">The full history, including decisions that were changed</a></p>`}`;
+
+  body += candidatesSection(a.candidates);
 
   const info: string[] = [];
   const libs = a.packages.filter((x) => x.hub.rule === 'library');

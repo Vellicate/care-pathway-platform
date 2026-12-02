@@ -53,6 +53,11 @@ if (report.accepted && report.analysis) {
   for (const pk of a.packages) console.log(`  ${pk.hub.needsConfirmation ? 'CONFIRM ' : 'ok      '}${pk.name.slice(0, 40).padEnd(41)} -> ${(pk.hub.hub ?? (pk.hub.rule === 'library' ? '(shared library, no hub)' : '(none)')).split('/').pop()}${pk.hub.needsConfirmation ? `   (${pk.hub.reason})` : ''}`.slice(0, 230));
   const l = a.library;
   console.log(`SHARED SECTIONS: ${l.reuse.length} reused unchanged, ${l.conflicts.length} conflicts (same name, different content), ${l.separateLibraries.length} drawing-versus-form names kept apart, ${l.duplicates.length} duplicate group(s) under different names`);
+  const cd = a.candidates;
+  if (cd) {
+    console.log(`CANDIDATE RULES: ${cd.candidates.length} found and listed only (nothing approved or run); ${cd.blockers} blocker(s), ${cd.warnings} warning(s)`);
+    cd.candidates.filter((c) => c.severity === 'blocker').forEach((c) => console.log(`  BLOCKER in ${c.file.split('/').pop()}: ${c.issues[0]}`));
+  }
   console.log(`LINKS: ${a.links.total} in total, none followed: ${c.resolved} resolve inside the upload, ${c.proposed} proposed by name (you confirm), ${c.ambiguous} with several candidates, ${c.unresolved} with no match${c.placeholder ? `, ${c.placeholder} declared placeholders` : ''}; ${c.navigation} go to the pathway list, ${c.reference} are web references`);
 }
 list('PROBLEMS TO FIX', report.refusals);

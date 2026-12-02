@@ -275,7 +275,7 @@ async function handleImports(ctx: Ctx, path: string, method: string): Promise<vo
   const tenantId = a.claims.tenantId;
   const deny = (d: { reasons: readonly string[] }) => reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
   const resource: Resource = { type: 'import', tenantId };
-  const brief = (p: Progress) => ({ total: p.total, decided: p.decided, open: p.open.length, ready: p.ready, incomplete: p.incomplete });
+  const brief = (p: Progress) => ({ total: p.total, decided: p.decided, open: p.open.length, blockers: p.blockers, ready: p.ready, incomplete: p.incomplete });
   const summary = async (job: ImportJob, p?: Progress) => {
     const pr = p ?? progress(job.report, await store.decisions(tenantId, job.id));
     return {

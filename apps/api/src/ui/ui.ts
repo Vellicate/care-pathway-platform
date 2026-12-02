@@ -297,7 +297,7 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
     const up = url.searchParams.get('uploaded');
     const flash: Flash | undefined = url.searchParams.get('saved') === '1' ? { kind: 'ok', text: 'Your decision was recorded.' }
       : up === 'same' ? { kind: 'ok', label: 'Already stored.', text: 'These exact files were stored before, so this is the earlier import. Nothing was checked again.' }
-        : up === 'new' ? (job.status === 'accepted' ? { kind: 'ok', label: 'Stored.', text: 'The ZIP was checked and stored. What is left to decide is listed below.' } : { kind: 'error', label: 'Refused.', text: 'The ZIP was refused, so only its report is kept. The reasons are below.' })
+        : up === 'new' ? (job.status === 'accepted' ? ((job.report.analysis?.candidates?.blockers ?? 0) > 0 ? { kind: 'error', label: 'Stored, with a blocker.', text: 'The ZIP was checked and stored, but it has an issue that must be fixed before it can be released. The issue is shown first.' } : { kind: 'ok', label: 'Stored.', text: 'The ZIP was checked and stored. What is left to decide is listed below.' }) : { kind: 'error', label: 'Refused.', text: 'The ZIP was refused, so only its report is kept. The reasons are below.' })
           : undefined;
     return void (await page(r, s, job, flash));
   } catch (e) {
