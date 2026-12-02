@@ -77,7 +77,7 @@ if ($j.accepted -and $j.analysis) {
   Write-Host ""; Write-Host ("HUBS: {0} package(s); {1} need you to confirm the proposed hub" -f @($a.packages).Count, $a.hubsNeedingConfirmation)
   foreach ($pk in @($a.packages)) {
     $mark = if ($pk.hub.needsConfirmation) { "CONFIRM " } else { "ok      " }
-    $hubName = if ($pk.hub.hub) { ($pk.hub.hub -split '/')[-1] } else { "(none)" }
+    $hubName = if ($pk.hub.hub) { ($pk.hub.hub -split '/')[-1] } elseif ($pk.hub.rule -eq "library") { "(shared library, no hub)" } else { "(none)" }
     Write-Host ("  {0}{1} -> {2}" -f $mark, $pk.name, $hubName)
   }
   $lib = $a.library
