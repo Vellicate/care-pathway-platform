@@ -4,6 +4,8 @@
  * (no hub needed) or a pathway. Types and lengths are checked; a bad value is reported as an issue and ignored. Unknown
  * fields are ignored. Nothing in it is ever executed, followed or fetched.
  */
+/** What "Yes" means for one question, declared by the author or owner (ZIP-10). "normal": a Yes is the normal finding; "abnormal": a Yes is the abnormal finding. */
+export interface PolarityDeclaration { readonly question: string; readonly yes: 'normal' | 'abnormal'; readonly note?: string }
 export interface Manifest {
   readonly kind?: 'pathway' | 'library';
   readonly category?: string;
@@ -19,6 +21,7 @@ export interface Manifest {
   readonly shared: readonly { section: string; variation?: string }[];
   readonly placeholders: readonly { target: string; reason: string }[];
   readonly sources: readonly { source: string; version: string; licence: string }[];
+  readonly polarity: readonly PolarityDeclaration[];
   readonly issues: readonly string[];
 }
 export const MANIFEST_NAMES = ['manifest.json'] as const;
@@ -90,12 +93,25 @@ export function readManifest(data: Buffer): { manifest: Manifest | null; problem
     sources.push({ source, version: version ?? '', licence: licence ?? '' });
   }
 
+  const polarity: PolarityDeclaration[] = [];
+  const po = get('polarity');
+  if (po !== undefined && !Array.isArray(po)) issues.push('"polarity" should be a list.');
+  else for (const item of (po as unknown[] | undefined ?? []).slice(0, 500)) {
+    if (!isObj(item)) { issues.push('An entry in "polarity" should be an object with question and yes.'); continue; }
+    const question = str(item['question'], 300);
+    const yesRaw = typeof item['yes'] === 'string' ? item['yes'].trim().toLowerCase() : '';
+    const note = str(item['note'], 300);
+    if (!question) { issues.push('A polarity entry has no question.'); continue; }
+    if (yesRaw !== 'normal' && yesRaw !== 'abnormal') { issues.push(`The polarity entry for "${question.slice(0, 80)}" should say whether Yes means "normal" or "abnormal".`); continue; }
+    polarity.push({ question, yes: yesRaw, ...(note ? { note } : {}) });
+  }
+
   const category = text('category', 120), title = text('title', 200), hub = text('hub', 260), owner = text('owner', 200), secondReviewer = text('second_reviewer', 200), version = text('version', 60);
   return {
     manifest: {
       ...(kind ? { kind } : {}), ...(category ? { category } : {}), ...(title ? { title } : {}), ...(hub ? { hub } : {}), ...(owner ? { owner } : {}),
       ...(secondReviewer ? { secondReviewer } : {}), ...(version ? { version } : {}), ...(effectiveDate ? { effectiveDate } : {}),
-      population: list('population'), languages: list('languages', 40, 60), sections: list('sections', 500, 260), shared, placeholders, sources, issues,
+      population: list('population'), languages: list('languages', 40, 60), sections: list('sections', 500, 260), shared, placeholders, sources, polarity, issues,
     },
   };
 }

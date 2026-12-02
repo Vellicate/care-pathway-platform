@@ -145,6 +145,7 @@ ${can ? form(c, 'duplicate', d.contentHash, inner) : locked('Only the clinical o
 const TYPE_LABEL: Record<CandidateType, string> = {
   scoring: 'Scores and scoring structures', criteria_list: 'Criteria lists with an outcome', threshold: 'Numbers and thresholds in questions', dose_regimen: 'Doses and regimens',
   formula: 'Formulas and worked examples', advice_in_option: 'Advice carried inside an option label', conditional: 'Conditional instructions',
+  polarity_conflict: 'Yes/No meaning conflicts',
 };
 const numText = (n: { value: string; unit: string; comparator?: string }) => `${n.comparator ?? ''}${n.value}${n.unit ? ` ${n.unit}` : ''}`;
 

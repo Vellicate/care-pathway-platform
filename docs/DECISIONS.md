@@ -93,3 +93,14 @@ Items marked "Agree" in the register without an answer to the question (C2 who m
 | D74 | **Storing imports is switched on in the Voroa test tier.** The owner enabled `ALLOW_PATHWAY_CONTENT_STORAGE`, ran the database setup and reported on 2 Dec 2026 that storing works. This settles question N1: the test database now also holds the owner's pathway documents (not patient data) | Owner's action |
 
 The first review screen (`/ui`) was built in the same session: server-rendered pages with no JavaScript, the test sign-in only, checked in a real browser (axe-core: no violations on any page; keyboard order, a phone width and 200% text all checked). It is a first version for the author and the clinical owner to try, not a design that has been through the human-factors review.
+
+## Update 2 Dec 2026: answers to S6, S7 and S8
+
+| ID | Decision | From |
+|---|---|---|
+| D75 | **Advice inside an option label (S6): "follow whatever is written after Yes".** Any "Yes" option followed by text counts as advice carried in the label, whatever separates it ("Yes. ...", "Yes- ...", "YES: ...", "Yes = ...", "Yes needs ..."). A bare "Yes" or "Yes." does not. Each is a warning; in the real documents there are 49 such option sets (the design's 44 was indicative) | Clinical owner |
+| D76 | **The local anaesthetic dose is 3 mg/kg** (S7), not 3 ml/kg. The stated dose in both Wound documents, and the "3 ml" in the formula line of the calculation document, are to be corrected by the owner's team and the ZIP uploaded again. The importer's blocker clears when the stated dose and its worked example use the same unit. The rest of the method (the worked examples, any maximum, an alternative with adrenaline) is still to be confirmed (I-01, D49) | Clinical owner |
+| D77 | **Capillary refill (S8):** "CRT<2 secs" means a capillary refill time under 2 seconds, which is generally normal. A Yes to it is therefore the normal answer, and the option "Yes. Needs IV fluids" contradicts it. This conflict blocks release, as the owner said earlier. How the document is corrected is for the owner's team | Clinical owner |
+
+To make D77 checkable, the manifest gets an optional **`polarity`** list declaring what Yes means for named questions; this is a proposal (question S9), not yet a decision.
+

@@ -165,7 +165,7 @@ describe('link resolution (nothing is ever followed)', () => {
     expect(r.links.toConfirm[0]).toMatchObject({ to: 'A/A.docx', note: 'the document links to its own file' });
   });
   it('shows declared placeholders as "not yet available" and does not let them block', () => {
-    const manifests = new Map<string, Manifest>([['Trauma', { population: [], languages: [], sections: [], shared: [], sources: [], placeholders: [{ target: "Bohler's angle", reason: 'not yet written' }], issues: [] }]]);
+    const manifests = new Map<string, Manifest>([['Trauma', { population: [], languages: [], sections: [], shared: [], sources: [], polarity: [], placeholders: [{ target: "Bohler's angle", reason: 'not yet written' }], issues: [] }]]);
     const r = analyseUpload([doc('Trauma/TRAUMA.docx', [{ kind: 'rel', target: '../Annotations/Bohler%27s%20angle.docx' }, { kind: 'rel', target: 'Other.docx' }]), doc('Trauma/Treatment.docx')], { manifests });
     expect(r.links.counts).toMatchObject({ placeholder: 1, unresolved: 1 });
     expect(r.links.blockers).toBe(1);

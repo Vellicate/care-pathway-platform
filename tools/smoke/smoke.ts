@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { makeDocx, makeZip } from '../../packages/zip-intake/test/zipmaker.js';
 import { multipartBody } from '../../apps/api/test/fixtures/multipart.js';
-import { docx as wordDoc, p as wordP, t as wordT } from '../../packages/zip-intake/test/docxmaker.js';
+import { dd as wordDd, docx as wordDoc, p as wordP, t as wordT } from '../../packages/zip-intake/test/docxmaker.js';
 import { SYNTHETIC_TENANT_A, SYNTHETIC_USERS, createPool, migrate, provisionAppLogin, provisionAppRole, seedSynthetic } from '@care-pathway/adapters-postgres';
 
 /**
@@ -177,6 +177,15 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const blockedPage = await ui(up5.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
     check('candidates: a unit conflict is a blocker on the built service', up5.status === 303 && blockedPage.text.includes('Cannot be released: 1 blocker') && blockedPage.text.includes('Issues to fix before release'), `${up5.status} ${blockedPage.status}`);
     check('candidates: the rules found are listed, as listed only', blockedPage.text.includes('Listed only.') && blockedPage.text.includes('Conditional instructions (1)'));
+
+    // A declared meaning of Yes (decision D77), through the real sandbox: "CRT<2 secs" is normal, so a Yes that gives advice is a blocker.
+    const polarityZip = makeZip([
+      { name: 'Trauma/Primary survey.docx', data: wordDoc(wordP(wordT('CRT<2 secs ') + wordDd(['Select:', 'Yes. Needs IV fluids', 'No']))) },
+      { name: 'Trauma/manifest.json', data: Buffer.from(JSON.stringify({ polarity: [{ question: 'CRT<2 secs', yes: 'normal' }] })) },
+    ]);
+    const up6 = await screenUpload(polarityZip, 'polarity.zip');
+    const polarityPage = await ui(up6.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
+    check('polarity: a Yes declared normal that gives advice is a blocker on the built service', up6.status === 303 && polarityPage.text.includes('Cannot be released: 1 blocker') && polarityPage.text.includes('declared as meaning that Yes is NORMAL') && polarityPage.text.includes('Yes/No meaning conflicts'), `${up6.status} ${polarityPage.status}`);
   } finally { child.kill('SIGTERM'); }
 }
 
