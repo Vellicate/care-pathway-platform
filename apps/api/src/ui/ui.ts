@@ -5,11 +5,12 @@ import { DecisionError, progress, type ImportDecision, type ImportJob, type Prog
 import { decide, type Action } from '@care-pathway/policy';
 import { SessionError } from '@care-pathway/sessions';
 import { HttpError } from '../http.js';
-import { authenticateToken, authorize, makeCtx, performTestLogin, recordImportDecision, type Authed, type Ctx } from '../routes.js';
+import { authenticateToken, authorize, makeCtx, performTestLogin, recordImportDecision, storeUpload, withImportLock, type Authed, type Ctx } from '../routes.js';
 import type { ApiServices } from '../services.js';
 import { APP_CSS } from './css.js';
 import { esc, type Flash } from './html.js';
 import { UI_TENANT, UI_USERS, userLabel } from './users.js';
+import { MultipartError, boundaryOf, parseMultipart, uploadNameFrom } from './multipart.js';
 import { historyPage, importPage, importsPage, messagePage, signInPage, type PageUser } from './views.js';
 
 /**
@@ -99,10 +100,28 @@ async function session(r: R): Promise<Session | null> {
   if (!a) return null;
   const can = (action: Action) => decide(a!.subject, action, { type: 'import', tenantId: a!.claims.tenantId }, { now: new Date().toISOString(), dataMode: r.config.dataMode }, ctx.policy).effect === 'allow';
   const csrf = csrfFor(r.services.testLoginSecret ?? '', a.claims.sessionId);
-  return { a, ctx, csrf, user: { label: userLabel(a.claims.userId), csrf, canDecide: can('import.decide'), canOwner: can('import.decide.owner') } };
+  return { a, ctx, csrf, user: { label: userLabel(a.claims.userId), csrf, canDecide: can('import.decide'), canOwner: can('import.decide.owner'), canUpload: can('package.upload') } };
 }
 
 const deny = (r: R, s: Session | null, status: number, title: string, text: string) => send(r, status, messagePage(r.config.banner, s?.user, title, text));
+
+async function listPage(r: R, s: Session, flash?: Flash, status = 200): Promise<void> {
+  const store = r.services.imports!.store;
+  const jobs = await store.list(s.a.claims.tenantId, 50);
+  const rows: { job: ImportJob; progress: Progress }[] = [];
+  for (const job of jobs) rows.push({ job, progress: progress(job.report, await store.decisions(s.a.claims.tenantId, job.id)) });
+  const maxMb = r.services.intake ? Math.round(r.services.intake.maxBytes / 1048576) : null;
+  send(r, status, importsPage(r.config.banner, s.user, rows, flash, maxMb));
+}
+
+/** Read an upload with a hard cap: the declared length is checked first, then the bytes actually received. */
+async function readLimited(req: IncomingMessage, max: number): Promise<Buffer> {
+  const declared = Number(req.headers['content-length'] ?? '0');
+  if (Number.isFinite(declared) && declared > max) throw new HttpError(413, 'payload_too_large');
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const c of req) { size += (c as Buffer).length; if (size > max) throw new HttpError(413, 'payload_too_large'); chunks.push(c as Buffer); }
+  return Buffer.concat(chunks);
+}
 
 async function page(r: R, s: Session, job: ImportJob, flash?: Flash, status = 200): Promise<void> {
   const store = r.services.imports!.store;
@@ -214,11 +233,36 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
       const d = await authorize(s.ctx, s.a, 'import.read', resource);
       if (!d.allowed) return deny(r, s, 403, 'Not allowed', d.reasons.join(' '));
-      const store = services.imports.store;
-      const jobs = await store.list(s.a.claims.tenantId, 50);
-      const rows: { job: ImportJob; progress: Progress }[] = [];
-      for (const job of jobs) rows.push({ job, progress: progress(job.report, await store.decisions(s.a.claims.tenantId, job.id)) });
-      return send(r, 200, importsPage(config.banner, s.user, rows));
+      return listPage(r, s);
+    }
+
+    if (path === '/ui/imports/upload') {
+      if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+      if (!services.intake) throw new HttpError(404, 'not_found');
+      if (!sameSite(req)) return deny(r, s, 403, 'Request refused', 'This form was sent from another site, so it was refused.');
+      const d = await authorize(s.ctx, s.a, 'package.upload', resource);
+      if (!d.allowed) return deny(r, s, 403, 'Not allowed', d.reasons.join(' '));
+      const mb = Math.round(services.intake.maxBytes / 1048576);
+      try {
+        return await withImportLock(async () => {
+          const boundary = boundaryOf(String(req.headers['content-type'] ?? ''));
+          const parts = parseMultipart(await readLimited(req, services.intake!.maxBytes + 64 * 1024), boundary);
+          const token = parts.find((x) => x.name === '_csrf' && x.filename === undefined);
+          if (!token || !same(token.data.toString('utf8'), s.csrf)) return deny(r, s, 403, 'Request refused', 'This request could not be checked, so it was refused. Go back, reload the page and try again.');
+          const files = parts.filter((x) => x.name === 'file');
+          if (files.length !== 1 || files[0]!.filename === undefined || parts.some((x) => x.name !== '_csrf' && x.name !== 'file')) throw new MultipartError('MALFORMED', 'unexpected form fields');
+          const file = files[0]!;
+          if (file.filename === '' || file.data.length === 0) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'Choose a ZIP file first.' }, 400);
+          const out = await storeUpload(s.ctx, s.a, file.data, uploadNameFrom(file.filename));
+          return redirect(r, `/ui/imports/${out.job.id}?uploaded=${out.existing ? 'same' : 'new'}`);
+        });
+      } catch (e) {
+        if (e instanceof MultipartError) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'The upload could not be read. Use the "Add a ZIP" form and choose a .zip file.' }, 400);
+        if (e instanceof HttpError && e.status === 429) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'Another ZIP is being checked at the moment. Wait a minute and try again.' }, 429);
+        if (e instanceof HttpError && e.status === 503) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'The check could not be completed safely (it took too long or stopped). Nothing was stored. Try again.' }, 503);
+        if (e instanceof HttpError && e.status === 413) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: `That file is larger than the ${mb} MB this environment accepts.` }, 413);
+        throw e;
+      }
     }
 
     const m = /^\/ui\/imports\/([^/]+)(?:\/(history|decide))?$/.exec(path);
@@ -250,7 +294,12 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
     const job = await store.get(tenantId, importId);
     if (!job) return deny(r, s, 404, 'Not found', 'There is no such import.');
     if (m[2] === 'history') return send(r, 200, historyPage(config.banner, s.user, job, await store.decisions(tenantId, importId) as ImportDecision[]));
-    return void (await page(r, s, job, url.searchParams.get('saved') === '1' ? { kind: 'ok', text: 'Your decision was recorded.' } : undefined));
+    const up = url.searchParams.get('uploaded');
+    const flash: Flash | undefined = url.searchParams.get('saved') === '1' ? { kind: 'ok', text: 'Your decision was recorded.' }
+      : up === 'same' ? { kind: 'ok', label: 'Already stored.', text: 'These exact files were stored before, so this is the earlier import. Nothing was checked again.' }
+        : up === 'new' ? (job.status === 'accepted' ? { kind: 'ok', label: 'Stored.', text: 'The ZIP was checked and stored. What is left to decide is listed below.' } : { kind: 'error', label: 'Refused.', text: 'The ZIP was refused, so only its report is kept. The reasons are below.' })
+          : undefined;
+    return void (await page(r, s, job, flash));
   } catch (e) {
     if (e instanceof HttpError) {
       const status = e.status;

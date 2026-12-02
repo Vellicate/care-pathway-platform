@@ -197,7 +197,7 @@ To try it:
 
 ## 2G. The review screen
 
-With `TEST_LOGIN_SECRET` and `ALLOW_PATHWAY_CONTENT_STORAGE=true` both set, the service serves a review screen at `https://care-pathway.onvoroa.com/ui`. Open it in a browser, choose Author or Clinical owner, enter the test secret, and open an import from the list. No extra setting or redeploy is needed beyond those two. Details and the safety measures are in `docs/IMPORTER.md`. Remove both variables when you are not testing, as the service is on the open internet.
+With `TEST_LOGIN_SECRET` and `ALLOW_PATHWAY_CONTENT_STORAGE=true` both set, the service serves a review screen at `https://care-pathway.onvoroa.com/ui`. Open it in a browser, choose Author or Clinical owner, enter the test secret, add a ZIP with the "Add a ZIP" form (or open an import already stored), and open it from the list. The PowerShell scripts are no longer needed for uploading. No extra setting or redeploy is needed beyond those two. Details and the safety measures are in `docs/IMPORTER.md`. Remove both variables when you are not testing, as the service is on the open internet.
 
 If you open the screen in two tabs at the same moment after a pause, the second may sign you out (a refresh token cannot be used twice); just sign in again.
 

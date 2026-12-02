@@ -27,7 +27,7 @@ D74 storing imports switched on in the test tier (N1 settled by the owner's acti
 |---|---|---|---|
 | S1 | Please try the screen at `/ui` as the author and as the clinical owner and tell me what is confusing, missing or in the wrong order. The wording, the order of items and the amount on one page are first guesses | Dr. Suresh's Team, authors | I checked it in a real browser against the accessibility checker, but only people who will use it can judge it |
 | S2 | Hindi (D8 puts English and Hindi in scope): should this screen also be available in Hindi, and who reviews the translation? | Product owner | English only for now |
-| S3 | Uploading from the screen (today the upload is by the test script) | Product owner | Not built; it needs a safe file-upload form |
+| S3 | ~~Uploading from the screen~~ **Built** (an "Add a ZIP" form on the list page). Please try it with your own ZIPs. The limit is 25 MB on the test tier (your corpus ZIP is 13.9 MB) | Authors | Tell me if it should accept something else or say more while it checks |
 | S4 | The human-factors lead's name (D54, DQ-05) and an accessibility audit by an outside auditor (DQ-14) before this is used beyond testing | Dr. Suresh's Team, product owner | Automated checks pass; an audit with real assistive technology is a separate step |
 | S5 | The test sign-in must be replaced by the real sign-in (passkeys, D70) before anyone but testers uses a screen | Security lead | Part of C7 |
 

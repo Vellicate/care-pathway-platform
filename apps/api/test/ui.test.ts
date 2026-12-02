@@ -8,6 +8,7 @@ import { InMemorySessionStore, SessionService } from '@care-pathway/sessions';
 import { createApp } from '../src/server.js';
 import type { ApiServices, Directory, TenantAudit } from '../src/services.js';
 import { UI_TENANT, UI_USERS } from '../src/ui/users.js';
+import { a11yProblems } from './fixtures/a11y.js';
 import { refusedReport, scenario } from './fixtures/import-scenario.js';
 
 const SECRET = 'U'.repeat(32);
@@ -319,33 +320,6 @@ describe('recording a decision', () => {
   });
 });
 
-// ---- automated accessibility checks (the design pack asks for these on every build; WCAG 2.2 AA is the target)
-function a11yProblems(html: string): string[] {
-  const out: string[] = [];
-  if ((html.match(/<h1[\s>]/g) ?? []).length !== 1) out.push('there must be exactly one h1');
-  if (!/<html lang="[A-Za-z-]+"/.test(html)) out.push('no page language');
-  if (!/<title>[^<]+<\/title>/.test(html)) out.push('no title');
-  if (!/<main id="main"/.test(html)) out.push('no main landmark');
-  if (!/<a class="skip" href="#main">/.test(html)) out.push('no skip link');
-  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!);
-  const dupes = ids.filter((x, i) => ids.indexOf(x) !== i);
-  if (dupes.length) out.push(`duplicate ids: ${[...new Set(dupes)].slice(0, 3).join(', ')}`);
-  const labelled = new Set([...html.matchAll(/<label[^>]*\sfor="([^"]+)"/g)].map((m) => m[1]!));
-  for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>/g)) {
-    const attrs = m[2]!; const type = /type="([^"]+)"/.exec(attrs)?.[1] ?? 'text';
-    if (type === 'hidden' || type === 'submit') continue;
-    const cid = /\sid="([^"]+)"/.exec(attrs)?.[1];
-    if (!cid || !labelled.has(cid)) out.push(`a ${m[1]} (${type}${cid ? ` ${cid}` : ''}) has no label`);
-  }
-  for (const t of html.split('<table').slice(1)) if (!/^[^>]*>\s*<caption/.test(t)) out.push('a table has no caption');
-  if (html.includes('<table') && !/<th scope="(col|row)"/.test(html)) out.push('table headers have no scope');
-  for (const f of html.split('<fieldset').slice(1)) if (!/^[^>]*>\s*<legend/.test(f)) out.push('a fieldset has no legend');
-  for (const f of html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/g)) { if (!/method="post"/.test(f[1]!)) out.push('a form does not post'); // The sign-in form has no token because there is no session to tie one to yet; the same-site check covers it (tested above).
-    if (!/action="\/ui\/signin"/.test(f[1]!) && !/name="_csrf"/.test(f[2]!)) out.push('a form has no form token'); }
-  for (const b of html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)) if (b[1]!.replace(/<[^>]+>/g, '').trim() === '') out.push('a button has no text');
-  if (/<img\b/.test(html)) out.push('an image is present (none expected)');
-  return out;
-}
 describe('accessibility (automated checks)', () => {
   it('finds no problems on any page, for the clinical owner who sees every form', async () => {
     const owner = await signIn('clinical_owner');
@@ -358,8 +332,8 @@ describe('accessibility (automated checks)', () => {
     for (const [name, html] of pages) expect(a11yProblems(html), name).toEqual([]);
   });
   it('the checker itself catches the problems it looks for', () => {
-    const bad = '<html><body><h1>a</h1><h1>b</h1><input id="x" type="text"><table><tr><td>x</td></tr></table><fieldset><p>no legend</p></fieldset><form><button></button></form></body></html>';
+    const bad = '<html><body><section aria-labelledby="x"></section><h1>a</h1><h1>b</h1><input id="x" type="text"><table><tr><td>x</td></tr></table><fieldset><p>no legend</p></fieldset><form><button></button></form></body></html>';
     const problems = a11yProblems(bad).join(' | ');
-    for (const expected of ['exactly one h1', 'no page language', 'no title', 'no main landmark', 'no skip link', 'has no label', 'no caption', 'no legend', 'does not post', 'no form token', 'button has no text']) expect(problems).toContain(expected);
+    for (const expected of ['makes a landmark', 'exactly one h1', 'no page language', 'no title', 'no main landmark', 'no skip link', 'has no label', 'no caption', 'no legend', 'does not post', 'no form token', 'button has no text']) expect(problems).toContain(expected);
   });
 });

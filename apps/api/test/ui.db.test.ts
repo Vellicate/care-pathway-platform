@@ -10,6 +10,9 @@ import { createApp } from '../src/server.js';
 import type { ApiServices } from '../src/services.js';
 import { UI_TENANT, UI_USERS } from '../src/ui/users.js';
 import { createTestDb, type TestDb } from '../../../packages/adapters-postgres/test/support.js';
+import { createHash } from 'node:crypto';
+import type { IntakeOutcome } from '@care-pathway/zip-intake';
+import { multipartBody } from './fixtures/multipart.js';
 import { scenario } from './fixtures/import-scenario.js';
 
 // The screens on the real database stores, with the real seeded synthetic people.
@@ -27,6 +30,7 @@ beforeAll(async () => {
     directory: new PostgresDirectory(db.pool, 'synthetic', 'care_app'),
     audit: { append: (t, i) => auditStore.append(ctxFor(t), i), recent: async (t, limit) => { const all = await auditStore.events(ctxFor(t)); return { events: all.slice(-limit), chainOk: verifyChain(all).ok }; } },
     imports: { store, objects: new PostgresObjectStore(db.pool, 'synthetic', 'care_app') },
+    intake: { maxBytes: 100_000, profile: 'test', async run(zip): Promise<IntakeOutcome> { return { report: scenario(createHash('sha256').update(zip).digest('hex')), sandbox: { timedOut: false, networkIsolated: false, durationMs: 1 } }; } },
     testLoginSecret: SECRET,
   };
   importId = (await store.create(SYNTHETIC_TENANT_A, { uploadedBy: UI_USERS[0]!.userId, uploadName: 'On PostgreSQL', sha256: 'e'.repeat(64), sizeBytes: 1, status: 'accepted', importerVersion: 'v1', limitsProfile: 'test', objectStored: true, report: scenario('e'.repeat(64)) })).id;
@@ -70,5 +74,20 @@ describe('the screens on PostgreSQL', () => {
     const r = await fetch(`${base}/ui/imports`, { headers: { cookie: hdr(jar) } });
     expect(r.status).toBe(200);
     expect(r.headers.getSetCookie().length).toBe(2);
+  });
+  it('uploads a ZIP through the screen into the database stores, once for identical bytes', async () => {
+    const signin = await fetch(`${base}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base }, body: new URLSearchParams({ who: 'author', secret: SECRET }) });
+    const jar = jarOf(signin);
+    const csrf = /name="_csrf" value="([0-9a-f]+)"/.exec(await (await fetch(`${base}/ui/imports`, { headers: { cookie: hdr(jar) } })).text())![1]!;
+    const send = () => fetch(`${base}/ui/imports/upload`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'multipart/form-data; boundary=XB', cookie: hdr(jar), origin: base }, body: multipartBody('XB', [{ name: '_csrf', data: csrf }, { name: 'file', filename: 'From the screen.zip', type: 'application/zip', data: 'bytes-for-the-database' }]) as unknown as BodyInit });
+    const first = await send();
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toMatch(/\?uploaded=new$/);
+    const again = await send();
+    expect(again.headers.get('location')).toBe(first.headers.get('location')!.replace('uploaded=new', 'uploaded=same'));
+    const sha = createHash('sha256').update('bytes-for-the-database').digest('hex');
+    const job = await db.pool.query('SELECT upload_name, status, object_stored FROM cp.import_job WHERE sha256 = $1', [sha]);
+    expect(job.rows).toEqual([{ upload_name: 'From the screen', status: 'accepted', object_stored: true }]);
+    expect((await db.pool.query('SELECT count(*)::int AS n FROM cp.import_object WHERE sha256 = $1', [sha])).rows[0].n).toBe(1);
   });
 });
