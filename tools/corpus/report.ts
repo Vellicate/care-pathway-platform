@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { DOCX_LIMITS, TEST_TIER_LIMITS, parseDocx, readCentralDirectory, readEntryData } from '@care-pathway/zip-intake';
+
+/**
+ * What the importer finds in a set of Word files, in plain numbers. Reads a ZIP (not subject to the upload rules: this is
+ * a reading aid for the owner, not an import). Nothing is stored or changed.
+ *   npm run corpus -- "C:\path\to\files.zip"
+ */
+const file = process.argv.slice(2).find((a) => !a.startsWith('--'));
+if (!file) { console.error('Usage: npm run corpus -- <path to a .zip file>'); process.exit(2); }
+if (!existsSync(file)) { console.error(`File not found: ${file}`); process.exit(2); }
+const zip = readFileSync(file);
+const entries = readCentralDirectory(zip, 5000).filter((e) => !e.isDirectory && e.name.replace(/\\/g, '/').toLowerCase().endsWith('.docx') && !(e.name.split('/').pop() ?? '').startsWith('~$'));
+
+const seen = new Set<string>();
+const tot = { docs: 0, paragraphs: 0, words: 0, dropdowns: 0, laterality: 0, placeholders: 0, textFields: 0, checkboxes: 0, relative: 0, absolute: 0, external: 0, anchor: 0, images: 0, tables: 0, ink: 0 };
+const optionSets = new Set<string>(); const imageHashes = new Set<string>();
+const byContent = new Map<string, string[]>(); const byName = new Map<string, Set<string>>();
+const refused: string[] = []; let issues = 0; let emptyLabels = 0; let duplicateFiles = 0;
+for (const e of entries) {
+  const data = readEntryData(zip, e, Math.max(TEST_TIER_LIMITS.maxSingleFileBytes, DOCX_LIMITS.maxEntryBytes));
+  const sha = createHash('sha256').update(data).digest('hex');
+  if (seen.has(sha)) { duplicateFiles++; continue; }
+  seen.add(sha);
+  const r = parseDocx(data, e.name);
+  if (!r.document) { refused.push(`${e.name}: ${r.problems.map((p) => p.message).join(' ')}`); continue; }
+  const d = r.document; const s = d.stats;
+  tot.docs++; tot.paragraphs += s.paragraphs; tot.words += s.words; tot.dropdowns += s.dropdowns; tot.laterality += s.lateralitySelectors; tot.placeholders += s.placeholdersStripped;
+  tot.textFields += s.textFields; tot.checkboxes += s.checkboxes; tot.relative += s.links.relative; tot.absolute += s.links.absolute; tot.external += s.links.external; tot.anchor += s.links.anchor;
+  tot.images += s.images; tot.tables += s.tables; tot.ink += s.inkAnnotations; issues += d.issues.length;
+  byContent.set(d.contentHash, [...(byContent.get(d.contentHash) ?? []), e.name]);
+  const base = (e.name.split('/').pop() ?? e.name).toLowerCase().replace(/\s+copy(?=\.docx$)/, '');
+  byName.set(base, (byName.get(base) ?? new Set()).add(d.contentHash));
+  for (const el of d.elements) {
+    if (el.type === 'dropdown' || el.type === 'laterality') { optionSets.add(JSON.stringify(el.options)); if (!el.label) emptyLabels++; }
+    if (el.type === 'text_field' && !el.label) emptyLabels++;
+    if (el.type === 'image' && el.hash) imageHashes.add(el.hash);
+  }
+}
+const conflicts = [...byName].filter(([, h]) => h.size > 1);
+const sameContent = [...byContent.values()].filter((v) => v.length > 1);
+
+console.log('');
+console.log(`File: ${file}`);
+console.log(`Word files: ${entries.length}; distinct by bytes: ${seen.size}; byte-identical repeats skipped: ${duplicateFiles}; refused: ${refused.length}`);
+console.log('');
+console.log('WHAT THE IMPORTER FINDS (distinct files)');
+console.log(`  Documents read:            ${tot.docs}`);
+console.log(`  Paragraphs / words:        ${tot.paragraphs} / ${tot.words}`);
+console.log(`  Dropdowns:                 ${tot.dropdowns + tot.laterality}  (of which laterality selectors: ${tot.laterality}; "Select:" placeholders stripped: ${tot.placeholders})`);
+console.log(`  Distinct option sets:      ${optionSets.size}`);
+console.log(`  Text fields / checkboxes:  ${tot.textFields} / ${tot.checkboxes}`);
+console.log(`  Links:                     relative ${tot.relative}, absolute (local paths) ${tot.absolute}, anchors ${tot.anchor}, web references ${tot.external}`);
+console.log(`  Pictures:                  ${tot.images} occurrences, ${imageHashes.size} distinct; ink annotations: ${tot.ink}`);
+console.log(`  Tables:                    ${tot.tables}`);
+console.log(`  Fields without a label:    ${emptyLabels}`);
+console.log(`  Reader issues:             ${issues}`);
+console.log('');
+console.log('FOR THE OWNER TO DECIDE');
+console.log(`  Same content, different file: ${sameContent.length} group(s) of files share identical content (duplicates to confirm).`);
+sameContent.slice(0, 8).forEach((g) => console.log(`    - ${g.slice(0, 4).join('  =  ')}${g.length > 4 ? `  (+${g.length - 4})` : ''}`));
+console.log(`  Same name, different content: ${conflicts.length} name(s) (conflicts needing an owner decision).`);
+conflicts.slice(0, 15).forEach(([n, h]) => console.log(`    - ${n}  (${h.size} versions)`));
+if (refused.length) { console.log(''); console.log(`REFUSED (${refused.length})`); refused.slice(0, 10).forEach((r, i) => console.log(`  ${i + 1}. ${r}`)); }
+console.log('\nNothing was stored or changed.');

@@ -1,3 +1,5 @@
+import { parseDocx } from './canonical/ooxml.js';
+import type { DocumentSummary } from './canonical/types.js';
 import { inspectDocx } from './docx.js';
 import { extractAccepted } from './extract.js';
 import { inspectZip, type IntakeReport, type Issue } from './inspect.js';
@@ -14,13 +16,21 @@ export function runIntake(zip: Buffer, limits: IntakeLimits, scratchDir?: string
   const { report, accepted } = inspectZip(zip, limits);
   if (!report.accepted || !scratchDir) return report;
   const problems: Issue[] = [];
+  const documents: DocumentSummary[] = [];
   try {
     const result = extractAccepted(zip, accepted, limits, scratchDir, (safe, data) => {
       if (!safe.toLowerCase().endsWith('.docx')) return;
-      for (const p of inspectDocx(data)) problems.push({ code: p.code, entry: safe, message: `"${printable(safe)}": ${p.message}` });
+      const structural = inspectDocx(data);
+      for (const p of structural) problems.push({ code: p.code, entry: safe, message: `"${printable(safe)}": ${p.message}` });
+      if (structural.length > 0) return;
+      // Stages 4 and 5: read the Word file into its canonical form. Only a summary goes into the report.
+      const parsed = parseDocx(data, safe);
+      for (const p of parsed.problems) problems.push({ code: p.code, entry: safe, message: `"${printable(safe)}": ${p.message}` });
+      if (parsed.document) documents.push({ path: safe, sha256: parsed.document.sha256, contentHash: parsed.document.contentHash, stats: parsed.document.stats, issues: parsed.document.issues });
     });
     const hashes = new Map(result.files.map((f) => [f.safe, f.sha256]));
     report.files = report.files.map((f) => ({ ...f, ...(hashes.has(f.safe) ? { sha256: hashes.get(f.safe)! } : {}) }));
+    report.documents = documents;
   } catch (e) {
     problems.push({ code: e instanceof ZipFormatError && e.code === 'SIZE_MISMATCH' ? 'SIZE_MISMATCH' : 'CORRUPT', message: e instanceof ZipFormatError ? e.message : 'The files could not be unpacked safely.' });
   }
@@ -29,6 +39,7 @@ export function runIntake(zip: Buffer, limits: IntakeLimits, scratchDir?: string
     report.accepted = false;
     report.counts.accepted = 0;
     report.files = [];
+    delete report.documents;
   }
   return report;
 }

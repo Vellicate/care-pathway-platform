@@ -64,7 +64,7 @@ export function makeZip(entries: MakeEntry[], opts: MakeOptions = {}): Buffer {
 export function makeDocx(extra: { name: string; data?: Buffer }[] = [], contentTypes = '<Types/>'): Buffer {
   return makeZip([
     { name: '[Content_Types].xml', data: Buffer.from(contentTypes) },
-    { name: 'word/document.xml', data: Buffer.from('<w:document/>') },
+    { name: 'word/document.xml', data: Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body></w:document>') },
     ...extra.map((x) => ({ name: x.name, data: x.data ?? Buffer.from('x') })),
   ]);
 }
