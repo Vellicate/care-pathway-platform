@@ -3,3 +3,4 @@ export * from './manifest.js';
 export * from './hub.js';
 export * from './links.js';
 export * from './analyse.js';
+export * from './library.js';
