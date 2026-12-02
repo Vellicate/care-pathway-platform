@@ -46,7 +46,7 @@ Two implementation details for review: (1) the per-entry ratio rule ignores entr
 
 ## The sandbox, honestly
 
-Enforced: a separate process; an **empty environment** (it cannot see database addresses or any setting of the service); a heap ceiling; a wall-clock limit; a hard cap on what it can send back; a scratch folder deleted afterwards; a crash, timeout or odd answer counts as a **refusal**. Enforced only where the host allows it: **no network** (`unshare -n`; the report says whether it applied). **Not enforced here:** a read-only root file system and a disk quota; the production platform must supply them (container policy). DP-04 describes all of these; this is the gap.
+Enforced: a separate process; an **empty environment** (it cannot see database addresses or any setting of the service); a JavaScript heap ceiling (this does not limit off-heap buffers; those are bounded by the importer's own size caps, and the platform's memory limit is the outer wall); a wall-clock limit; a hard cap on what it can send back; a scratch folder deleted afterwards; a crash, timeout or odd answer counts as a **refusal**. Enforced only where the host allows it: **no network** (`unshare -n`; the report says whether it applied). **Not enforced here:** a read-only root file system and a disk quota; the production platform must supply them (container policy). DP-04 describes all of these; this is the gap.
 
 ## Result on the real corpus (2 Dec 2026)
 

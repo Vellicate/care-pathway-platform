@@ -37,9 +37,14 @@ describe('the sandbox process', () => {
     const r = await base({ script: script('flood.mjs', "process.stdout.write('x'.repeat(5_000_000))"), maxStdoutBytes: 10_000 });
     expect(r.outputTooLarge).toBe(true);
   });
-  it('contains a process that tries to use too much memory', async () => {
-    const r = await base({ script: script('hog.mjs', 'const a = []; while (true) a.push(Buffer.alloc(8 * 1024 * 1024, 1));'), maxOldSpaceMb: 32, timeoutMs: 10_000 });
+  it('contains a process that tries to use too much JavaScript heap memory', async () => {
+    // Heap objects (not Buffers) so the heap ceiling applies deterministically: the process aborts within a fraction of a second
+    // on any machine, however much memory it has. (Off-heap Buffers are not limited by this flag; the importer bounds those with
+    // its own size caps, and the platform's memory limit is the outer wall.)
+    const r = await base({ script: script('hog.mjs', 'const a = []; while (true) a.push(new Array(1_000_000).fill(1));'), maxOldSpaceMb: 32, timeoutMs: 15_000 });
+    expect(r.timedOut).toBe(false);
     expect(r.exitCode).not.toBe(0);
+    expect(r.durationMs).toBeLessThan(10_000);
   });
   it.skipIf(!networkIsolationAvailable())('has no network interfaces except loopback when the host allows isolation', async () => {
     const r = await base({ script: script('net.mjs', "import os from 'node:os'; console.log(JSON.stringify(Object.keys(os.networkInterfaces())))"), isolateNetwork: true });
