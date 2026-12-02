@@ -103,7 +103,7 @@ How it is built and why it is safe:
 
 ## Candidate rules (stage 9)
 
-The importer **finds, lists and classifies; it never interprets and never runs anything** (DP-04 section 7). Every candidate keeps its source text, file and place, the numbers and units found, a proposed structure for the owner to edit, an empty population tag, and the status **unapproved**. Seven kinds are looked for, deliberately a little broadly, because this is a list for a person to review:
+The importer **finds, lists and classifies; it never interprets and never runs anything** (DP-04 section 7). Every candidate keeps its source text, file and place, the numbers and units found, a proposed structure for the owner to edit, an empty population tag, and the status **unapproved**. Eight kinds are looked for, deliberately a little broadly, because this is a list for a person to review:
 
 | Kind | What it looks for |
 |---|---|
@@ -112,18 +112,31 @@ The importer **finds, lists and classifies; it never interprets and never runs a
 | Numbers and thresholds in questions | A number with a unit, or a comparator and a number, in a question or field label |
 | Doses and regimens | A dose quantity with a route, frequency, duration, the word "dose" or a per-kilogram figure |
 | Formulas and worked examples | An equation, or a worked example ("e.g." with an equals sign and numbers); a "Yes = finding" label is not a formula |
-| Advice carried inside an option label | A "Yes" label followed by a separator and text ("Yes. Needs a scan", "Yes-Consider ...", "YES: ..."): a **warning** |
+| Advice carried inside an option label | **Whatever is written after "Yes"** (decision D75): "Yes. Needs a scan", "Yes-Consider ...", "YES: ...", "Yes = ...", "Yes needs ...". A bare "Yes" or "Yes." is not advice. A **warning** |
+| Yes/No meaning conflicts | A question declared in the manifest as "Yes means normal" whose Yes option gives advice: a **blocker** (see below) |
 | Conditional instructions | "If X, then Y" and "X if Y" in prose or labels (a question is not an instruction) |
 
 **Severity (DP-04 section 8).** Advice inside an option label is a **warning**. A dose or formula whose **units conflict with its own worked example** is a **blocker**: the rule is general, not tied to one document. When a dose is stated per kilogram as a volume (ml/kg) and a worked example in the same document divides by a drug concentration in percent, that division only works if the per-kilogram figure is a mass (mg/kg), so the document contradicts itself. A blocker cannot be decided on the screen: the document must be corrected and uploaded again. **An import with a blocker is never "ready"**, however many decisions are made. Everything else is information.
 
 The screen shows blockers first ("Issues to fix before release"), then the candidates by type with their source text and numbers, marked "Listed only". Reports stored by older importer versions have no candidate list and are shown without that section; the importer version changed to `2026.12.4`, so uploading the same bytes again gives a new import that has it.
 
-**On the real documents (236 files, 226 distinct by content):** 375 candidates in 55 milliseconds: scoring 109 (in 17 documents, including the Glasgow Coma Scale components and total, the abbreviated mental test and the pneumonia risk score), criteria lists 16 (12 documents, including the CT-before-lumbar-puncture and the hyperbaric oxygen indications), numbers and thresholds 55 (26 documents, mostly the X-ray checklists), doses and regimens 16 (9 documents), formulas and worked examples 4 (the anion gap and the local anaesthetic calculation), advice inside an option label 166 places in 29 documents, conditional instructions 9. **One blocker: the local anaesthetic calculation** (a dose of 3 ml/kg whose two worked examples only work as 3 mg/kg), as the design requires.
+**On the real documents (236 files, 226 distinct by content):** 376 candidates in about 70 milliseconds: scoring 109 (in 17 documents, including the Glasgow Coma Scale components and total, the abbreviated mental test and the pneumonia risk score), criteria lists 16 (12 documents, including the CT-before-lumbar-puncture and the hyperbaric oxygen indications), numbers and thresholds 55 (26 documents, mostly the X-ray checklists), doses and regimens 16 (9 documents), formulas and worked examples 4 (the anion gap and the local anaesthetic calculation), advice inside an option label 167 places in 29 documents (49 different option sets, under decision D75), conditional instructions 9. **One blocker: the local anaesthetic calculation** (a dose of 3 ml/kg whose two worked examples only work as 3 mg/kg), as the design requires.
 
-**Reproducing the design's corpus figures (AT-03 to AT-07).** With all the real documents: 235 files, **1,111 dropdowns**, **1,053 "Select:" placeholders stripped**, **46 laterality selectors**, **688 text fields** (documents merged by content), **122 distinct option sets** (compared exactly, case included) and 907 media files all match the design exactly. Not reproduced exactly: distinct documents (232 by bytes, 226 by content; the design says 230) and advice option sets: **48** with any separator, **43** with "Yes." only, **45** with "Yes." or a colon; the design says 44, and says its examples are "indicative; confirmed by the first run". The screen shows both the 48 and the 43. Which variants count as advice is for the clinical owner (question S6).
+**Reproducing the design's corpus figures (AT-03 to AT-07).** With all the real documents: 235 files, **1,111 dropdowns**, **1,053 "Select:" placeholders stripped**, **46 laterality selectors**, **688 text fields** (documents merged by content), **122 distinct option sets** (compared exactly, case included) and 907 media files all match the design exactly. Not reproduced exactly: distinct documents (232 by bytes, 226 by content; the design says 230) and advice option sets (the design says 44, "indicative"). Under the owner's rule (D75, whatever is written after Yes) the count is **49**; 43 of them use "Yes." exactly. The screen shows both.
 
 **Not done in this stage:** the rules editor and golden-case tests that turn a candidate into a rule (the owner's approval path), the population tags, drug-name recognition (a dose is recognised by its units with a route, frequency or duration), and the capillary-refill polarity conflict (ZIP-10), which also blocks release in the design. The likely instance is in the real documents (the question `CRT<2 secs` with the option `Yes. Needs IV fluids`, where a refill under 2 seconds is the normal range), but the importer cannot tell which way a threshold points until the owner declares the polarity of the question; that step is not built (question S8).
+
+### What "Yes" means for a question (ZIP-10, decisions D76 and D77)
+
+The importer cannot tell which way a threshold points: "CRT<2 secs" is a normal-range statement, while "GCS < 13" is an abnormal one. The author or owner therefore **declares** what Yes means, in the package's `manifest.json`:
+
+```json
+{ "polarity": [ { "question": "CRT<2 secs", "yes": "normal", "note": "owner, 2 Dec 2026" } ] }
+```
+
+The question is matched ignoring case, spacing, the spaces around `<` and `>`, and a trailing question mark. **If Yes is declared normal and the Yes option gives advice, the import has a blocker**: a normal answer should not carry advice, and the document must be corrected and uploaded again. A declaration that matches no question in the package is reported as a likely typo. With the owner's statement as a declaration, the real Trauma primary survey produces exactly this blocker. This is a proposal for where to declare it (question S9); the design's other route, a polarity line written beside each Yes/No field, is not read yet.
+
+**The local anaesthetic blocker (D76).** The owner states the dose is 3 mg/kg. The two Wound documents state it as 3 ml/kg in three places (the stated dose in each, and the formula line of the calculation document). Checked in memory on the real text: with the stated dose and the "3 ml" in the formula line both changed to mg, the blocker clears; changing only the stated dose leaves it, because the formula line still gives a volume per kilogram. The first document has no worked example, so the importer would not flag it by itself; a per-kilogram volume is legitimate for some fluids, so it is not flagged on its own.
 
 ## Shared library and variants (stage 8)
 

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CANDIDATE_TYPES, analyseUpload, findCandidates, type CanonicalElement, type CandidateDoc, type CandidateType } from '../src/index.js';
 
@@ -20,9 +23,18 @@ describe('advice carried inside an option label (a warning)', () => {
     for (const c of a) { expect(c.severity).toBe('warning'); expect(c.issues[0]).toMatch(/carries advice/); }
     expect(r.warnings).toBe(3);
   });
-  it('leaves a plain Yes, a bare "Yes.", and a finding written with "=" alone', () => {
-    const r = findCandidates([doc('a.docx', dd('A?', YN), dd('B?', ['Yes.', 'No']), dd('C?', ['Yes = the ligament is torn', 'No']))]);
+  it('follows whatever is written after Yes (decision S6), whatever separates it, including "=" and a plain space', () => {
+    const r = findCandidates([doc('a.docx', dd('A?', ['Yes = the ligament is torn', 'No']), dd('B?', ['Yes needs a scan', 'No']), dd('C?', ['Yes (see the guideline)', 'No']), dd('D?', ['YES - X ray indicated', 'No']))]);
+    expect(of(r, 'advice_in_option')).toHaveLength(4);
+    expect(of(r, 'advice_in_option')[0]!.proposed).toMatchObject({ options: [{ label: expect.stringMatching(/^yes$/i), guidance: expect.any(String) }] });
+  });
+  it('leaves a plain Yes, a bare "Yes." or "Yes -", "Yes/No", and words that merely start with "yes"', () => {
+    const r = findCandidates([doc('a.docx', dd('A?', YN), dd('B?', ['Yes.', 'No']), dd('C?', ['Yes -', 'No']), dd('D?', ['Yes/No', 'Unsure']), dd('E?', ['Yesterday it hurt', 'No']), dd('F?', ['Yes ...', 'No']))]);
     expect(of(r, 'advice_in_option')).toEqual([]);
+  });
+  it('gives the text after Yes exactly', () => {
+    const c = of(findCandidates([doc('a.docx', dd('Q?', ['YES: Immobilize it', 'No']))]), 'advice_in_option')[0]!;
+    expect(c.proposed).toMatchObject({ options: [{ label: 'YES', guidance: 'Immobilize it' }] });
   });
   it('counts distinct option sets, and how many use "Yes." exactly', () => {
     const same = ['Yes. Needs a scan', 'No'];
@@ -157,5 +169,82 @@ describe('what a candidate is, and is not', () => {
   it('is part of the analysis of an upload', () => {
     const a = analyseUpload([{ path: 'P/A.docx', elements: [dd('Q?', ['Yes. Needs a scan', 'No'])] }]);
     expect(a.candidates.counts.advice_in_option).toBe(1);
+  });
+});
+
+// ---- declared meaning of Yes (ZIP-10; decision D77: "CRT<2 secs" is a normal-range statement)
+import { TEST_TIER_LIMITS, questionKey, readManifest, runIntake } from '../src/index.js';
+import { dd as wDd, docx as wDocx, p as wP, t as wT } from './docxmaker.js';
+import { makeZip } from './zipmaker.js';
+
+describe('a declared meaning of Yes', () => {
+  const declared = (yes: 'normal' | 'abnormal', question = 'CRT<2 secs') => ({ polarity: () => [{ question, yes }] as const });
+  const crt = (options = ['Yes. Needs IV fluids', 'No']) => doc('Trauma/Primary survey.docx', para('CRT<2 secs'), dd('CRT<2 secs', options));
+
+  it('is a blocker when Yes is declared normal but the Yes option gives advice', () => {
+    const r = findCandidates([crt()], declared('normal'));
+    expect(r.blockers).toBe(1);
+    const b = r.candidates[0]!;
+    expect(b).toMatchObject({ type: 'polarity_conflict', severity: 'blocker', file: 'Trauma/Primary survey.docx' });
+    expect(b.issues[0]).toMatch(/declared as meaning that Yes is NORMAL/);
+    expect(b.issues[0]).toMatch(/Needs IV fluids/);
+    expect(b.issues[0]).toMatch(/blocks release/);
+    expect(b.proposed).toMatchObject({ declared: 'Yes means normal', yesOptionSays: 'Needs IV fluids' });
+  });
+  it('is not a blocker when Yes is declared abnormal, when Yes carries no advice, or without a declaration', () => {
+    expect(findCandidates([crt()], declared('abnormal')).blockers).toBe(0);
+    expect(findCandidates([crt(['Yes', 'No'])], declared('normal')).blockers).toBe(0);
+    expect(findCandidates([crt()]).blockers).toBe(0);
+  });
+  it('matches the question however the case, spacing, comparison sign and trailing question mark are written', () => {
+    for (const q of ['crt < 2 secs?', 'CRT<2 SECS', '  CRT<2  secs: ']) expect(findCandidates([crt()], declared('normal', q)).blockers, q).toBe(1);
+    expect(findCandidates([crt()], declared('normal', 'CRT<3 secs')).blockers).toBe(0);
+    expect(questionKey('CRT < 2 secs?')).toBe(questionKey('crt<2 secs'));
+  });
+  it('applies a declaration only to the package it was made for', () => {
+    const polarity = (path: string) => (path.startsWith('Trauma/') ? [{ question: 'CRT<2 secs', yes: 'normal' as const }] : []);
+    const other = doc('Pneumonia/Survey.docx', para('CRT<2 secs'), dd('CRT<2 secs', ['Yes. Needs IV fluids', 'No']));
+    expect(findCandidates([other], { polarity }).blockers).toBe(0);
+    expect(findCandidates([crt()], { polarity }).blockers).toBe(1);
+  });
+});
+
+describe('reading the polarity declarations from a manifest', () => {
+  const read = (o: unknown) => readManifest(Buffer.from(JSON.stringify(o))).manifest!;
+  it('reads the question, what Yes means (any case) and a note', () => {
+    expect(read({ polarity: [{ question: 'CRT<2 secs', yes: 'Normal', note: 'owner, 2 Dec 2026' }, { question: 'Seizure', yes: 'abnormal' }] }).polarity).toEqual([
+      { question: 'CRT<2 secs', yes: 'normal', note: 'owner, 2 Dec 2026' }, { question: 'Seizure', yes: 'abnormal' }]);
+  });
+  it('says plainly what is wrong with an entry, and keeps the good ones', () => {
+    const m = read({ polarity: [{ question: 'A' }, { question: 'B', yes: 'maybe' }, { yes: 'normal' }, 'text', { question: 'Good', yes: 'normal' }] });
+    expect(m.polarity).toEqual([{ question: 'Good', yes: 'normal' }]);
+    expect(m.issues.length).toBe(4);
+    expect(m.issues.join(' ')).toMatch(/"normal" or "abnormal"/);
+    expect(read({ polarity: 'nope' }).issues).toContain('"polarity" should be a list.');
+  });
+  it('is empty when absent', () => { expect(read({}).polarity).toEqual([]); });
+});
+
+const analysisOf = (zip: Buffer) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cand-test-'));
+  try { return runIntake(zip, TEST_TIER_LIMITS, dir).analysis!; } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+describe('through the whole pipeline, with a manifest in the ZIP', () => {
+  const survey = wDocx(wP(wT('CRT<2 secs ') + wDd(['Select:', 'Yes. Needs IV fluids', 'No'])) + wP(wT('Pulse ') + wDd(['Select:', 'Yes', 'No'])));
+  const zipWith = (manifest?: object) => makeZip([{ name: 'Trauma/Primary survey.docx', data: survey }, ...(manifest ? [{ name: 'Trauma/manifest.json', data: Buffer.from(JSON.stringify(manifest)) }] : [])]);
+  it('blocks the import when the manifest says Yes is normal and the Yes option gives advice', () => {
+    const a = analysisOf(zipWith({ polarity: [{ question: 'CRT<2 secs', yes: 'normal' }] }));
+    expect(a.candidates.blockers).toBe(1);
+    expect(a.candidates.candidates[0]).toMatchObject({ type: 'polarity_conflict', severity: 'blocker' });
+    expect(a.candidates.counts.polarity_conflict).toBe(1);
+  });
+  it('does not, without the declaration', () => {
+    expect(analysisOf(zipWith()).candidates.blockers).toBe(0);
+  });
+  it('warns when a declaration matches no question (a likely typo)', () => {
+    const a = analysisOf(zipWith({ polarity: [{ question: 'Capillary refill', yes: 'normal' }] }));
+    expect(a.candidates.blockers).toBe(0);
+    expect(a.packages[0]!.manifestIssues.join(' ')).toMatch(/says what "Yes" means for "Capillary refill", but no such question is in the package/);
   });
 });

@@ -1,7 +1,7 @@
 import type { CanonicalElement } from '../canonical/types.js';
 import { fileKey } from './keys.js';
 import { detectHub, type HubDecision } from './hub.js';
-import { findCandidates, type CandidateReport } from './candidates.js';
+import { findCandidates, questionKey, type CandidateReport } from './candidates.js';
 import { analyseLibrary, type LibraryReport } from './library.js';
 import { resolveLinks, type LinkReport, type SetAside } from './links.js';
 import type { Manifest } from './manifest.js';
@@ -57,8 +57,11 @@ export function analyseUpload(docs: readonly AnalysedDocument[], opts: AnalysisO
     const manifest = opts.manifests?.get(name);
     const hub = detectHub({ name, documents: ds.map((d) => ({ path: d.path, links: linkCount(d) })), ...(manifest?.hub ? { manifestHub: manifest.hub } : {}), ...(manifest?.kind ? { kind: manifest.kind } : {}) });
     const have = new Set(ds.map((d) => fileKey(d.path)));
+    // A declared meaning of Yes that matches no question is probably a typo: say so.
+    const questions = new Set(ds.flatMap((d) => d.elements.flatMap((e) => (e.type === 'dropdown' || e.type === 'laterality' || e.type === 'text_field' ? [questionKey(e.label)] : []))));
+    const unmatched = (manifest?.polarity ?? []).filter((x) => !questions.has(questionKey(x.question))).slice(0, 20).map((x) => `The manifest says what "Yes" means for "${x.question.slice(0, 80)}", but no such question is in the package.`);
     const missing = (manifest?.sections ?? []).filter((x) => !have.has(fileKey(x))).slice(0, 20).map((x) => `The manifest lists "${x.slice(0, 80)}" as a section, but no such file is in the package.`);
-    return { name, documents: ds.length, documentPaths: ds.map((d) => d.path).sort(), hub, manifestIssues: [...(manifest?.issues ?? []), ...missing], manifest: manifest ?? null };
+    return { name, documents: ds.length, documentPaths: ds.map((d) => d.path).sort(), hub, manifestIssues: [...(manifest?.issues ?? []), ...missing, ...unmatched], manifest: manifest ?? null };
   });
 
   const placeholderKeysByGroup = new Map<string, Set<string>>();
@@ -68,5 +71,5 @@ export function analyseUpload(docs: readonly AnalysedDocument[], opts: AnalysisO
     { setAside, navigationKeys: (opts.navigationNames ?? DEFAULT_NAVIGATION).map(fileKey), placeholderKeysByGroup },
   );
   const live = docs.filter((d) => !aside(d.path)).map((d) => ({ path: d.path, group: groupOf(d.path, opts.uploadName), elements: d.elements }));
-  return { packages, hubsNeedingConfirmation: packages.filter((p) => p.hub.needsConfirmation).length, setAside: asideReport, links, library: analyseLibrary(live), candidates: findCandidates(live.map((d) => ({ path: d.path, elements: d.elements }))) };
+  return { packages, hubsNeedingConfirmation: packages.filter((p) => p.hub.needsConfirmation).length, setAside: asideReport, links, library: analyseLibrary(live), candidates: findCandidates(live.map((d) => ({ path: d.path, elements: d.elements })), { polarity: (path) => opts.manifests?.get(groupOf(path, opts.uploadName))?.polarity ?? [] }) };
 }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CanonicalElement } from '../canonical/types.js';
+import type { PolarityDeclaration } from './manifest.js';
 
 /**
  * Candidate rules (DP-04 section 7, stage 9). The importer FINDS, LISTS and CLASSIFIES; it never interprets and never runs
@@ -10,8 +11,8 @@ import type { CanonicalElement } from '../canonical/types.js';
  * Severity (DP-04 section 8): advice carried inside an option label is a WARNING; a dose or formula whose units conflict with its
  * own worked example is a BLOCKER (the document must be corrected and uploaded again); everything else is INFORMATION.
  */
-export type CandidateType = 'scoring' | 'criteria_list' | 'threshold' | 'dose_regimen' | 'formula' | 'advice_in_option' | 'conditional';
-export const CANDIDATE_TYPES: readonly CandidateType[] = ['scoring', 'criteria_list', 'threshold', 'dose_regimen', 'formula', 'advice_in_option', 'conditional'];
+export type CandidateType = 'scoring' | 'criteria_list' | 'threshold' | 'dose_regimen' | 'formula' | 'advice_in_option' | 'conditional' | 'polarity_conflict';
+export const CANDIDATE_TYPES: readonly CandidateType[] = ['scoring', 'criteria_list', 'threshold', 'dose_regimen', 'formula', 'advice_in_option', 'conditional', 'polarity_conflict'];
 export type Severity = 'blocker' | 'warning' | 'information';
 
 export interface NumberUnit { readonly value: string; readonly unit: string; readonly comparator?: string }
@@ -43,6 +44,8 @@ export interface CandidateDoc { readonly path: string; readonly elements: readon
 
 const CAP = 2000;
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** A question's text reduced for matching a declaration to it: case, spacing, spaces around comparison signs and a trailing "?" or ":" do not matter. */
+export const questionKey = (label: string): string => clean(label).toLowerCase().replace(/\s*([<>=\u2264\u2265])\s*/g, '$1').replace(/[\s?:.]+$/g, '');
 const cut = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}...` : s);
 // Operators are folded to plain ones so a worked example written with symbols can be read: ✖️ and * to ×, ➗ to ÷.
 const ops = (s: string) => s.replace(/\u2716\ufe0f?|\*/g, '×').replace(/\u2797/g, '÷');
@@ -59,7 +62,17 @@ function numbersIn(text: string): NumberUnit[] {
 }
 const idOf = (file: string, para: number, type: string, text: string) => createHash('sha256').update(`${file}|${para}|${type}|${text}`).digest('hex').slice(0, 16);
 
-const ADVICE = /^yes\b\s*([.:;,\u2013\u2014-])\s*\S/i;
+/**
+ * Decision S6 (the clinical owner): "follow whatever is written after Yes". Any "Yes" option followed by text is advice carried in
+ * the label, whatever separates it ("Yes. ...", "Yes- ...", "YES: ...", "Yes = ...", "Yes needs ..."). A bare "Yes" or "Yes." is not.
+ * Returns the text after "Yes", or null.
+ */
+export function adviceAfterYes(option: string): string | null {
+  const m = /^yes(?=[\s.:;,=\u2013\u2014(\[-])\s*[.:;,=\u2013\u2014-]?\s*(\S.*)$/i.exec(clean(option));
+  if (!m) return null;
+  const rest = m[1]!.trim();
+  return /[\p{L}\p{N}]/u.test(rest) ? rest : null;
+}
 const SCORE_OPT = /\b(score|points?|pts)\b\s*[:=]?\s*[-+]?\d|[-+]?\d+\s*points?\b/i;
 const SCORE_TEXT = /\bscor(e|ing)\b[^.]{0,80}\d|\d[^.]{0,40}\b(points?|score)\b|\b(total|maximum|max)\s+score\b/i;
 const DOSE = new RegExp(`\\d+(?:[.,]\\d+)?\\s*(mg|mcg|µg|ug|g|ml|mL|mmol|mEq|units?|IU)\\b(\\s*/\\s*(kg|h|hr|day|min))?`, 'i');
@@ -74,7 +87,11 @@ const EXAMPLE = /\b(eg|for example|example|worked)\b|\be\.g\./i;
 
 const isYesNo = (options: readonly string[]) => options.some((o) => /^yes\b/i.test(o)) && options.some((o) => /^no\b/i.test(o));
 
-export function findCandidates(docs: readonly CandidateDoc[]): CandidateReport {
+export interface CandidateOptions {
+  /** The polarity declarations that apply to a document (those in its package's manifest). */
+  readonly polarity?: (path: string) => readonly PolarityDeclaration[];
+}
+export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOptions = {}): CandidateReport {
   const out: RuleCandidate[] = []; let truncated = false;
   const adviceSets = new Set<string>(); const adviceYesPeriod = new Set<string>();
   const byId = new Map<string, number>();
@@ -129,11 +146,19 @@ export function findCandidates(docs: readonly CandidateDoc[]): CandidateReport {
         texts.push({ text: el.label, para: el.prov.paragraph, kind: 'label' });
         if (el.type === 'dropdown' && isYesNo(el.options)) run.push({ label: clean(el.label), para: el.prov.paragraph });
         const key = JSON.stringify(el.options);
-        const advice = el.options.filter((o) => ADVICE.test(o));
+        const advice = el.options.filter((o) => adviceAfterYes(o) !== null);
         if (advice.length > 0) {
           adviceSets.add(key);
           if (advice.some((o) => /^yes\./i.test(o.trim()))) adviceYesPeriod.add(key);
-          add({ type: 'advice_in_option', severity: 'warning', file, paragraph: el.prov.paragraph, source: cut(`${clean(el.label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(advice.join(' ')), proposed: { options: advice.map((o) => ({ label: o.match(/^yes/i)![0], guidance: clean(o.replace(/^yes\b\s*[.:;,\u2013\u2014-]\s*/i, '')) })), note: 'Guidance should be a separate, owner-approved callout and never an option label (PTH-13).' }, issues: ['This option label carries advice. Advice must be separate from the answer; the owner decides what to do with the text after "Yes".'] });
+          add({ type: 'advice_in_option', severity: 'warning', file, paragraph: el.prov.paragraph, source: cut(`${clean(el.label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(advice.join(' ')), proposed: { options: advice.map((o) => ({ label: o.match(/^yes/i)![0], guidance: adviceAfterYes(o)! })), note: 'Guidance should be a separate, owner-approved callout and never an option label (PTH-13).' }, issues: ['This option label carries advice. Advice must be separate from the answer; the owner decides what to do with the text after "Yes".'] });
+        }
+        // A declared meaning of Yes (ZIP-10): if Yes is declared NORMAL but the Yes option gives advice, the label contradicts the declaration.
+        if (el.type === 'dropdown' && advice.length > 0) {
+          const decl = (opts.polarity?.(file) ?? []).find((x) => questionKey(x.question) === questionKey(el.label));
+          if (decl?.yes === 'normal') {
+            const said = advice.map((o) => adviceAfterYes(o)!).join(' | ');
+            add({ type: 'polarity_conflict', severity: 'blocker', file, paragraph: el.prov.paragraph, source: cut(`${clean(el.label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(`${el.label} ${advice.join(' ')}`), proposed: { question: clean(el.label), declared: 'Yes means normal', yesOptionSays: said, note: 'Advice belongs on the abnormal answer, not on the normal one. Correct the document, or correct the declaration if it is the declaration that is wrong, then upload again.' }, issues: [`The question "${cut(clean(el.label), 120)}" is declared as meaning that Yes is NORMAL${decl.note ? ` (${decl.note})` : ''}, but its Yes option gives advice ("${cut(said, 120)}"). A normal answer should not carry advice; advice belongs on the abnormal answer. This blocks release until the document is corrected.`] });
+          }
         }
         const scored = el.options.filter((o) => SCORE_OPT.test(o));
         // Points written as a leading number ("4 Open spontaneously"), and a total written as "15/15", as in a coma scale.
