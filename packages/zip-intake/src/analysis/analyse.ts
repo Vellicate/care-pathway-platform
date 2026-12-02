@@ -1,6 +1,7 @@
 import type { CanonicalElement } from '../canonical/types.js';
 import { fileKey } from './keys.js';
 import { detectHub, type HubDecision } from './hub.js';
+import { findCandidates, type CandidateReport } from './candidates.js';
 import { analyseLibrary, type LibraryReport } from './library.js';
 import { resolveLinks, type LinkReport, type SetAside } from './links.js';
 import type { Manifest } from './manifest.js';
@@ -29,6 +30,8 @@ export interface AnalysisReport {
   links: LinkReport;
   /** Shared sections: reuse, conflicts with proposed base and extensions, separate libraries, duplicates. */
   library: LibraryReport;
+  /** Stage 9: rules and calculations found in the text, listed as unapproved candidates (never run). Absent in reports stored by older importer versions. */
+  candidates: CandidateReport;
 }
 
 export const groupOf = (path: string, uploadName?: string): string => {
@@ -65,5 +68,5 @@ export function analyseUpload(docs: readonly AnalysedDocument[], opts: AnalysisO
     { setAside, navigationKeys: (opts.navigationNames ?? DEFAULT_NAVIGATION).map(fileKey), placeholderKeysByGroup },
   );
   const live = docs.filter((d) => !aside(d.path)).map((d) => ({ path: d.path, group: groupOf(d.path, opts.uploadName), elements: d.elements }));
-  return { packages, hubsNeedingConfirmation: packages.filter((p) => p.hub.needsConfirmation).length, setAside: asideReport, links, library: analyseLibrary(live) };
+  return { packages, hubsNeedingConfirmation: packages.filter((p) => p.hub.needsConfirmation).length, setAside: asideReport, links, library: analyseLibrary(live), candidates: findCandidates(live.map((d) => ({ path: d.path, elements: d.elements }))) };
 }

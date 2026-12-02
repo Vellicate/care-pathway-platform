@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InMemoryAuditLog, verifyChain, type AuditEvent, type AuditEventInput } from '@care-pathway/audit';
 import { loadConfig } from '@care-pathway/config';
+import { findCandidates, type CanonicalElement } from '@care-pathway/zip-intake';
 import { InMemoryImportStore, InMemoryObjectStore, type ImportJob } from '@care-pathway/imports';
 import type { Role } from '@care-pathway/policy';
 import { InMemorySessionStore, SessionService } from '@care-pathway/sessions';
@@ -335,5 +336,56 @@ describe('accessibility (automated checks)', () => {
     const bad = '<html><body><section aria-labelledby="x"></section><h1>a</h1><h1>b</h1><input id="x" type="text"><table><tr><td>x</td></tr></table><fieldset><p>no legend</p></fieldset><form><button></button></form></body></html>';
     const problems = a11yProblems(bad).join(' | ');
     for (const expected of ['makes a landmark', 'exactly one h1', 'no page language', 'no title', 'no main landmark', 'no skip link', 'has no label', 'no caption', 'no legend', 'does not post', 'no form token', 'button has no text']) expect(problems).toContain(expected);
+  });
+});
+
+describe('candidate rules and blockers on the review screen', () => {
+  const pv = (n: number) => ({ file: 'x', fileSha256: 'h', paragraph: n, run: 0 });
+  const par = (text: string, n: number): CanonicalElement => ({ type: 'paragraph', text, style: '', prov: pv(n) });
+  const drop = (label: string, options: string[], n: number): CanonicalElement => ({ type: 'dropdown', label, options, defaultIndex: null, placeholderStripped: true, kind: 'form_field', prov: pv(n) });
+  let blocked: ImportJob;
+  beforeAll(async () => {
+    const rep = scenario('9'.repeat(64));
+    const cands = findCandidates([
+      { path: 'Wound/Dose calc.docx', elements: [par('Dose: 3 ml/kg', 0), par('e.g. 3×70÷1% = 210÷10 = 21 ml', 1), drop('Fracture seen?', ['Yes. Needs a scan', 'No'], 2), par('Drug X 500 mg IV twice daily for 7 days', 3)] },
+    ]);
+    blocked = await store.create(UI_TENANT, { uploadedBy: AUTHOR, uploadName: 'Has a blocker', sha256: '9'.repeat(64), sizeBytes: 1, status: 'accepted', importerVersion: 'v1', limitsProfile: 'test', objectStored: true, report: { ...rep, analysis: { ...rep.analysis!, candidates: cands } } });
+  });
+  it('shows the blocker first, in plain words, and says it cannot be decided on the screen', async () => {
+    const page = (await detail(await signIn('author'), blocked.id)).text;
+    expect(page).toContain('Issues to fix before release (1)');
+    expect(page).toContain('Cannot be released.');
+    expect(page).toContain('correct the document and upload the ZIP again');
+    expect(page).toContain('stated per kilogram as a volume (3 ml/kg)');
+    expect(page.indexOf('Issues to fix before release')).toBeLessThan(page.indexOf('What is left to decide'));
+  });
+  it('lists the candidates by type, and says nothing is approved or run', async () => {
+    const page = (await detail(await signIn('author'), blocked.id)).text;
+    expect(page).toContain('Rules and calculations found');
+    expect(page).toContain('Listed only.');
+    expect(page).toContain('nothing is ever run');
+    expect(page).toContain('Doses and regimens (2)');
+    expect(page).toContain('Advice carried inside an option label (1)');
+    expect(page).toContain('Formulas and worked examples');
+    expect(page).toContain('Drug X 500 mg IV twice daily for 7 days');
+    expect(page).toContain('1 warning: option labels that carry advice.');
+    expect(page).toContain('1 different option set; 1 of them uses');
+  });
+  it('says so on the list too', async () => {
+    const page = (await get('/ui/imports', await signIn('author'))).text;
+    expect(page).toContain('Cannot be released: 1 blocker');
+  });
+  it('is accessible, with the new sections', async () => {
+    const owner = await signIn('clinical_owner');
+    expect(a11yProblems((await detail(owner, blocked.id)).text)).toEqual([]);
+    expect(a11yProblems((await get('/ui/imports', owner)).text)).toEqual([]);
+  });
+  it('shows an import with no candidates plainly, and an older import without the list at all', async () => {
+    expect((await detail(await signIn('author'), accepted.id)).text).toContain('None were found in the text.');
+    const rep = scenario('8'.repeat(64));
+    const old = await store.create(UI_TENANT, { uploadedBy: AUTHOR, uploadName: 'Older import', sha256: '8'.repeat(64), sizeBytes: 1, status: 'accepted', importerVersion: 'v0', limitsProfile: 'test', objectStored: true, report: { ...rep, analysis: { ...rep.analysis!, candidates: undefined as never } } });
+    const page = await detail(await signIn('author'), old.id);
+    expect(page.status).toBe(200);
+    expect(page.text).not.toContain('Rules and calculations found');
   });
 });

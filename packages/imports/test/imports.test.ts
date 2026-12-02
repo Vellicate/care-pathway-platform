@@ -129,6 +129,15 @@ describe('progress', () => {
     expect(progress(R, [d]).open.some((i) => i.kind === 'hub' && i.subject === 'Annotation')).toBe(false);
     expect(progress(R, [{ ...d, choice: { kind: 'pathway' } }]).open.some((i) => i.kind === 'hub' && i.subject === 'Annotation')).toBe(true);
   });
+  it('is never ready while a blocker stands, even when every decision is made; older reports without candidates have no blockers', async () => {
+    const withBlocker = report({ analysis: { ...A, candidates: { candidates: [], counts: { scoring: 0, criteria_list: 0, threshold: 0, dose_regimen: 0, formula: 0, advice_in_option: 0, conditional: 0 }, blockers: 1, warnings: 0, adviceOptionSets: { total: 0, yesPeriod: 0 }, truncated: false } } });
+    const store = new InMemoryImportStore();
+    const job = await store.create('t1', { uploadedBy: 'u1', uploadName: 'up', sha256: R.sha256, sizeBytes: 1, status: 'accepted', importerVersion: 'v', limitsProfile: 'test', objectStored: true, report: withBlocker });
+    for (const d of everything()) await store.addDecision('t1', { importId: job.id, ...validateDecision(withBlocker, d), decidedBy: 'u1' });
+    const p = progress(withBlocker, await store.decisions('t1', job.id));
+    expect(p).toMatchObject({ open: [], blockers: 1, ready: false });
+    expect(progress(report({ analysis: { ...A, candidates: undefined as never } }), []).blockers).toBe(0);
+  });
   it('is never ready when the report was cut short or not accepted', () => {
     const truncated = report({ analysis: { ...A, links: { ...A.links, truncated: true } } });
     expect(progress(truncated, []).incomplete).toBe(true);

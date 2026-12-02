@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { makeDocx, makeZip } from '../../packages/zip-intake/test/zipmaker.js';
 import { multipartBody } from '../../apps/api/test/fixtures/multipart.js';
+import { docx as wordDoc, p as wordP, t as wordT } from '../../packages/zip-intake/test/docxmaker.js';
 import { SYNTHETIC_TENANT_A, SYNTHETIC_USERS, createPool, migrate, provisionAppLogin, provisionAppRole, seedSynthetic } from '@care-pathway/adapters-postgres';
 
 /**
@@ -169,6 +170,13 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const refusedPage = await ui(up3.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
     check('screens: a hostile ZIP is refused with plain reasons and recorded', up3.status === 303 && refusedPage.text.includes('Refused.') && refusedPage.text.includes('outside the upload folder'), `${up3.status} ${up3.headers.get('location')} page ${refusedPage.status}: ${refusedPage.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(200, 700)}`);
     check('screens: an upload with a wrong form token is refused', (await ui('/ui/imports/upload', { method: 'POST', headers: { cookie: cookieJar, origin: `http://127.0.0.1:${port}`, 'content-type': 'multipart/form-data; boundary=SmokeBoundary7' }, body: multipartBody('SmokeBoundary7', [{ name: '_csrf', data: 'wrong' }, { name: 'file', filename: 'x.zip', data: goodZip }]) as unknown as BodyInit })).status === 403);
+
+    // Candidate rules on the built service: a dose in ml/kg whose worked example divides by a percentage is a blocker.
+    const conflictZip = makeZip([{ name: 'Wound/Dose calc.docx', data: wordDoc(wordP(wordT('Dose: 3 ml/kg')) + wordP(wordT('e.g. 3 x 70 \u00f7 1% = 210 \u00f7 10 = 21 ml')) + wordP(wordT('Give fluids if systolic pressure is below 90'))) }]);
+    const up5 = await screenUpload(conflictZip, 'unit-conflict.zip');
+    const blockedPage = await ui(up5.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
+    check('candidates: a unit conflict is a blocker on the built service', up5.status === 303 && blockedPage.text.includes('Cannot be released: 1 blocker') && blockedPage.text.includes('Issues to fix before release'), `${up5.status} ${blockedPage.status}`);
+    check('candidates: the rules found are listed, as listed only', blockedPage.text.includes('Listed only.') && blockedPage.text.includes('Conditional instructions (1)'));
   } finally { child.kill('SIGTERM'); }
 }
 
