@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { AnalysisReport } from './analysis/analyse.js';
+import { isManifestName } from './analysis/manifest.js';
 import type { DocumentSummary } from './canonical/types.js';
 import { RATIO_FLOOR_BYTES, nestedLimits, type IntakeLimits } from './limits.js';
 import { checkName, duplicateKey, printable } from './names.js';
@@ -8,7 +10,7 @@ export type IssueCode =
   | 'NOT_A_ZIP' | 'ZIP64' | 'CORRUPT' | 'ENCRYPTED' | 'UNSUPPORTED_METHOD' | 'OVERLAP' | 'SIZE_MISMATCH' | 'TOO_MANY_ENTRIES'
   | 'TOO_LARGE_COMPRESSED' | 'TOO_LARGE_UNCOMPRESSED' | 'FILE_TOO_LARGE' | 'RATIO_TOO_HIGH' | 'TOO_DEEP' | 'PATH_TOO_LONG' | 'PATH_ESCAPE' | 'BAD_NAME'
   | 'SPECIAL_FILE' | 'EMAIL_FILE' | 'NESTED_ARCHIVE' | 'NESTED_DIFFERENT' | 'ARCHIVE_TYPE' | 'FILE_TYPE' | 'MACRO_FORMAT' | 'LEGACY_FORMAT' | 'DUPLICATE_NAME'
-  | 'NOT_A_DOCX' | 'DOCX_ACTIVE_CONTENT' | 'DOCX_CORRUPT' | 'XML_REFUSED' | 'IMAGE_REFUSED' | 'SANDBOX_FAILED'
+  | 'NOT_A_DOCX' | 'DOCX_ACTIVE_CONTENT' | 'DOCX_CORRUPT' | 'XML_REFUSED' | 'IMAGE_REFUSED' | 'MANIFEST_INVALID' | 'SANDBOX_FAILED'
   | 'IGNORED_JUNK' | 'IGNORED_LOCK_FILE' | 'RENAMED' | 'NESTED_DROPPED';
 
 export interface Issue { readonly code: IssueCode; readonly entry?: string; readonly message: string }
@@ -24,6 +26,8 @@ export interface IntakeReport {
   files: AcceptedFile[];
   /** Per Word file: content hash and counts, once the files have been read (stage 4). Absent until then. */
   documents?: DocumentSummary[];
+  /** Stages 6 and 7: proposed hubs and link resolution. Absent until the files have been read. */
+  analysis?: AnalysisReport;
 }
 export interface AcceptedEntry { readonly entry: ZipEntry; readonly safe: string }
 
@@ -115,8 +119,8 @@ export function inspectZip(buf: Buffer, limits: IntakeLimits, depth = 0): { repo
     if (ARCHIVES.has(x)) { refuse('ARCHIVE_TYPE', `"${shown}" is an archive of a type that is not accepted. Upload the files themselves.`, e.name); continue; }
     if (MACRO.has(x)) { refuse('MACRO_FORMAT', `"${shown}" is a macro-enabled Office file, which is never accepted. Save it as a normal .docx without macros.`, e.name); continue; }
     if (LEGACY.has(x)) { refuse('LEGACY_FORMAT', `"${shown}" is an old binary Office format. Open it in Word and save it as .docx.`, e.name); continue; }
-    if (x === '.docx' || safe.toLowerCase() === 'manifest.json') { candidates.push({ entry: e, safe }); continue; }
-    refuse('FILE_TYPE', `"${shown}" is not a file type the importer accepts (only .docx Word files and a top-level manifest.json).`, e.name);
+    if (x === '.docx' || (isManifestName(base(safe)) && safe.split('/').length <= 2)) { candidates.push({ entry: e, safe }); continue; }
+    refuse('FILE_TYPE', `"${shown}" is not a file type the importer accepts (only .docx Word files and an optional manifest.json or package.json at the top or inside a package folder).`, e.name);
   }
 
   if (totalUncompressed > limits.maxUncompressedBytes) refuse('TOO_LARGE_UNCOMPRESSED', `Unpacked, the upload would be ${mb(totalUncompressed)}; the limit is ${mb(limits.maxUncompressedBytes)}.`);

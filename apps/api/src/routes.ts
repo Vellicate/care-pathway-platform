@@ -142,7 +142,8 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       importBusy = true;
       try {
         const zip = await readBinary(req, services.intake.maxBytes);
-        const out = await services.intake.run(zip);
+        const uploadName = String(req.headers['x-upload-name'] ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120);
+        const out = await services.intake.run(zip, uploadName);
         await services.audit.append(a.claims.tenantId, { actorId: a.claims.userId, action: 'import.checked', resourceType: 'import', resourceId: out.report.sha256.slice(0, 32), outcome: 'success', correlationId, refs: { accepted: String(out.report.accepted) } });
         return reply(ctx, 200, { ...out.report, sandbox: out.sandbox, note: 'Dry run: nothing was stored or changed.' });
       } finally {

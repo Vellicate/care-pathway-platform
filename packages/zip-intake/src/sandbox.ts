@@ -87,7 +87,7 @@ function failedReport(sha: string, size: number, message: string): IntakeReport 
  * there, and only a JSON report comes back. The scratch folder is deleted whatever happens. A crash, timeout or oversized
  * answer is a refusal, never an acceptance.
  */
-export async function intakeInSandbox(zip: Buffer, limits: IntakeLimits, cfg: IntakeSandboxConfig): Promise<IntakeOutcome> {
+export async function intakeInSandbox(zip: Buffer, limits: IntakeLimits, cfg: IntakeSandboxConfig, uploadName = ''): Promise<IntakeOutcome> {
   const { createHash } = await import('node:crypto');
   const sha = createHash('sha256').update(zip).digest('hex');
   const root = mkdtempSync(join(cfg.scratchRoot ?? tmpdir(), 'cp-intake-'));
@@ -97,7 +97,7 @@ export async function intakeInSandbox(zip: Buffer, limits: IntakeLimits, cfg: In
     mkdirSync(files, { mode: 0o700 });
     writeFileSync(input, zip, { mode: 0o600 });
     const r = await runSandboxed({
-      script: cfg.workerPath, args: [input, files, JSON.stringify(limits)], cwd: root, timeoutMs: cfg.timeoutMs ?? 30_000,
+      script: cfg.workerPath, args: [input, files, JSON.stringify(limits), uploadName.slice(0, 120)], cwd: root, timeoutMs: cfg.timeoutMs ?? 30_000,
       maxOldSpaceMb: cfg.maxOldSpaceMb ?? 192, maxStdoutBytes: 2 * 1024 * 1024, ...(cfg.isolateNetwork !== undefined ? { isolateNetwork: cfg.isolateNetwork } : {}),
     });
     const meta = { timedOut: r.timedOut, networkIsolated: r.networkIsolated, durationMs: r.durationMs };

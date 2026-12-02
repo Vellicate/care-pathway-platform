@@ -11,6 +11,8 @@ $secret = [System.Net.NetworkCredential]::new("", $sec).Password
 $zipPath = (Read-Host "Path to the ZIP file to check").Trim().Trim('"')
 if (-not (Test-Path -LiteralPath $zipPath)) { throw "File not found: $zipPath" }
 $mb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
+# The ZIP's own name (ASCII only, without .zip) lets files at the top of the ZIP be treated as one package.
+$uploadName = ([IO.Path]::GetFileNameWithoutExtension($zipPath) -replace '[^A-Za-z0-9 _.-]', '_')
 
 $tenantA = "a0000000-0000-4000-8000-000000000001"
 $author = "a0000000-0000-4000-8000-0000000000a2"   # a synthetic author
@@ -40,7 +42,7 @@ if ($login.Status -eq 404) { throw "The test login is not enabled on this servic
 if ($login.Status -ne 200) { throw "Sign-in failed (status $($login.Status)). Check the secret and that the database setup script has been run." }
 
 Write-Host "Uploading $mb MB for checking..."
-$r = Send "POST" "/v0/imports/check" @{ Authorization = "Bearer $($login.Json.accessToken)" } $null $zipPath
+$r = Send "POST" "/v0/imports/check" @{ Authorization = "Bearer $($login.Json.accessToken)"; "X-Upload-Name" = $uploadName } $null $zipPath
 if ($r.Status -eq 404) { throw "The importer check is not available on this service (older code)." }
 if ($r.Status -eq 413) { throw "The ZIP is larger than this environment accepts." }
 if ($r.Status -eq 429) { throw "Another check is running. Try again in a minute." }
@@ -69,6 +71,16 @@ function ShowList($title, $items) {
   $n = 0
   foreach ($i in ($items | Select-Object -First 40)) { $n++; Write-Host ("  {0}. {1}" -f $n, $i.message) }
   if ($items.Count -gt 40) { Write-Host ("  ... and {0} more" -f ($items.Count - 40)) }
+}
+if ($j.accepted -and $j.analysis) {
+  $a = $j.analysis; $c = $a.links.counts
+  Write-Host ""; Write-Host ("HUBS: {0} package(s); {1} need you to confirm the proposed hub" -f @($a.packages).Count, $a.hubsNeedingConfirmation)
+  foreach ($pk in @($a.packages)) {
+    $mark = if ($pk.hub.needsConfirmation) { "CONFIRM " } else { "ok      " }
+    $hubName = if ($pk.hub.hub) { ($pk.hub.hub -split '/')[-1] } else { "(none)" }
+    Write-Host ("  {0}{1} -> {2}" -f $mark, $pk.name, $hubName)
+  }
+  Write-Host ("LINKS: {0} in total, none followed: {1} resolve inside the upload, {2} proposed by name (you confirm), {3} with several candidates, {4} with no match; {5} go to the pathway list, {6} are web references" -f $a.links.total, $c.resolved, $c.proposed, $c.ambiguous, $c.unresolved, $c.navigation, $c.reference)
 }
 ShowList "PROBLEMS TO FIX" $j.refusals
 ShowList "IGNORED" $j.ignored

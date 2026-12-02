@@ -232,9 +232,17 @@ describe('H-11 email files and other file types', () => {
     expect(codes(report)).toEqual(['EMAIL_FILE', 'EMAIL_FILE']);
     expect(report.refusals[0]!.message).toMatch(/Save the attachments/);
   });
-  it('accepts only .docx and a top-level manifest.json', () => {
-    for (const name of ['run.exe', 'image.png', 'notes.txt', 'data.json', 'sub/manifest.json', 'script.ps1', 'page.html', 'noextension']) {
+  it('accepts only .docx and an optional manifest.json or package.json at the top or one folder deep', () => {
+    for (const name of ['run.exe', 'image.png', 'notes.txt', 'data.json', 'a/b/manifest.json', 'script.ps1', 'page.html', 'noextension']) {
       expect(codes(inspectZip(makeZip([{ name, data: buf('x') }]), L).report)).toEqual(['FILE_TYPE']);
+    }
+  });
+});
+
+describe('manifest files', () => {
+  it('are accepted at the top and inside a package folder, under either name', () => {
+    for (const name of ['manifest.json', 'package.json', 'Trauma/manifest.json', 'Trauma/package.json']) {
+      expect(inspectZip(makeZip([{ name, data: buf('{}') }]), L).report.accepted, name).toBe(true);
     }
   });
 });
