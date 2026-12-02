@@ -145,7 +145,7 @@ ${can ? form(c, 'duplicate', d.contentHash, inner) : locked('Only the clinical o
 const TYPE_LABEL: Record<CandidateType, string> = {
   scoring: 'Scores and scoring structures', criteria_list: 'Criteria lists with an outcome', threshold: 'Numbers and thresholds in questions', dose_regimen: 'Doses and regimens',
   formula: 'Formulas and worked examples', advice_in_option: 'Advice carried inside an option label', conditional: 'Conditional instructions',
-  polarity_conflict: 'Yes/No meaning conflicts',
+  polarity_conflict: 'Yes/No meaning problems',
 };
 const numText = (n: { value: string; unit: string; comparator?: string }) => `${n.comparator ?? ''}${n.value}${n.unit ? ` ${n.unit}` : ''}`;
 
@@ -157,6 +157,29 @@ function blockersSection(cands: CandidateReport | undefined): string {
 <div class="flash error" role="alert"><strong>Cannot be released.</strong> ${list.length === 1 ? 'This blocker' : 'These blockers'} cannot be decided on this screen: correct the document and upload the ZIP again.</div>
 ${list.map((c) => `<div class="item" role="group" aria-label="Blocker in ${disp(baseName(c.file), 60)}"><h3>${disp(baseName(c.file), 80)} <span class="small">in ${disp(folderOf(c.file), 60)}</span></h3>${c.issues.map((i) => `<p>${disp(i, 500)}</p>`).join('')}<p class="why">The text found:</p><p class="path">${disp(c.source, 400)}</p></div>`).join('')}`;
 }
+
+/** What the authors have said Yes means (the polarity line beside each Yes/No question, ZIP-10). */
+function polaritySection(cands: CandidateReport | undefined): string {
+  const p = cands?.polarity;
+  if (!p) return '';
+  if (p.yesNo === 0) return '<h2 id="polarity">What Yes means</h2><p>This upload has no Yes/No questions.</p>';
+  const parts = [`${p.yesNo} Yes/No question${p.yesNo === 1 ? '' : 's'}.`];
+  parts.push(p.withLine === 0 ? 'None has a polarity line beside it yet.' : `${p.withLine} ${p.withLine === 1 ? 'has' : 'have'} a polarity line beside ${p.withLine === 1 ? 'it' : 'them'} (${p.normal} normal, ${p.abnormal} abnormal${p.unstated ? `, ${p.unstated} that ${p.unstated === 1 ? 'does' : 'do'} not say which` : ''}).`);
+  if (p.viaManifest) parts.push(`${p.viaManifest} ${p.viaManifest === 1 ? 'is' : 'are'} declared only in the manifest.`);
+  if (p.undeclared) parts.push(`${p.undeclared} ${p.undeclared === 1 ? 'has' : 'have'} no declaration at all.`);
+  if (p.orphans) parts.push(`${p.orphans} polarity line${p.orphans === 1 ? ' is' : 's are'} beside no Yes/No question.`);
+  return `<h2 id="polarity">What Yes means</h2>
+<p>${parts.map(esc).join(' ')}</p>
+<p class="small">The author writes one line directly after each Yes/No question, starting &ldquo;Yes means normal:&rdquo; or &ldquo;Yes means abnormal:&rdquo;, so the form can show Normal or Abnormal and never an unlabelled Yes. A normal Yes that gives advice is a blocker.</p>`;
+}
+
+const warningsText = (c: CandidateReport): string => {
+  if (!c.warnings) return '';
+  const adv = c.counts.advice_in_option;
+  const meaning = c.candidates.filter((x) => x.type === 'polarity_conflict' && x.severity === 'warning').length;
+  const parts = [...(adv ? [`${adv} option label${adv === 1 ? '' : 's'} that carr${adv === 1 ? 'ies' : 'y'} advice`] : []), ...(meaning ? [`${meaning} Yes/No meaning problem${meaning === 1 ? '' : 's'}`] : [])];
+  return ` ${c.warnings} warning${c.warnings === 1 ? '' : 's'}${parts.length ? `: ${parts.join(' and ')}` : ''}.`;
+};
 
 /** Everything the importer found that looks like a rule or a calculation. Listed only: nothing is approved and nothing is run. */
 function candidatesSection(cands: CandidateReport | undefined): string {
@@ -171,7 +194,7 @@ function candidatesSection(cands: CandidateReport | undefined): string {
     return `<details><summary>${esc(TYPE_LABEL[t])} (${items.length})</summary>${t === 'advice_in_option' ? `<p class="small">${cands.adviceOptionSets.total} different option set${cands.adviceOptionSets.total === 1 ? '' : 's'}; ${cands.adviceOptionSets.yesPeriod} of them ${cands.adviceOptionSets.yesPeriod === 1 ? 'uses' : 'use'} &ldquo;Yes.&rdquo; exactly. Each is a warning: advice should be separate from the answer.</p>` : ''}${wrap(`Candidates: ${TYPE_LABEL[t]}`, `<table><caption>${esc(TYPE_LABEL[t])}</caption><thead><tr><th scope="col">Document</th><th scope="col">Text found</th><th scope="col">Numbers</th></tr></thead><tbody>${shown.map((c) => `<tr><td>${disp(baseName(c.file), 60)}</td><td>${disp(c.source, 220)}</td><td>${c.numbers.slice(0, 6).map((n) => esc(numText(n))).join(', ')}</td></tr>`).join('')}</tbody></table>`)}${items.length > shown.length ? `<p class="small">And ${items.length - shown.length} more (the full list is in the stored report).</p>` : ''}</details>`;
   }).join('');
   return `<h2 id="rules">Rules and calculations found (${total})</h2>
-<p><strong>Listed only.</strong> These were found in the text. None is approved and nothing is ever run. The clinical owner turns a candidate into a rule in a later step.${cands.warnings ? ` ${cands.warnings} warning${cands.warnings === 1 ? '' : 's'}: option labels that carry advice.` : ''}${cands.truncated ? ' The list was cut at its limit.' : ''}</p>
+<p><strong>Listed only.</strong> These were found in the text. None is approved and nothing is ever run. The clinical owner turns a candidate into a rule in a later step.${warningsText(cands)}${cands.truncated ? ' The list was cut at its limit.' : ''}</p>
 ${summary}${details}`;
 }
 
@@ -221,7 +244,7 @@ export function importPage(banner: string | null, user: PageUser, job: ImportJob
     return `<tr><td>${disp(about, 120)}</td><td>${disp(describeChoice(d), 200)}${d.note ? `<br><span class="small">Note: ${disp(d.note, 200)}</span>` : ''}</td><td>${esc(userLabel(d.decidedBy))}</td><td>${esc(fmtTime(d.decidedAt))}</td></tr>`;
   }).join('')}</tbody></table>`)}</details><p><a href="/ui/imports/${esc(job.id)}/history">The full history, including decisions that were changed</a></p>`}`;
 
-  body += candidatesSection(a.candidates);
+  body += polaritySection(a.candidates) + candidatesSection(a.candidates);
 
   const info: string[] = [];
   const libs = a.packages.filter((x) => x.hub.rule === 'library');

@@ -185,7 +185,13 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     ]);
     const up6 = await screenUpload(polarityZip, 'polarity.zip');
     const polarityPage = await ui(up6.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
-    check('polarity: a Yes declared normal that gives advice is a blocker on the built service', up6.status === 303 && polarityPage.text.includes('Cannot be released: 1 blocker') && polarityPage.text.includes('declared as meaning that Yes is NORMAL') && polarityPage.text.includes('Yes/No meaning conflicts'), `${up6.status} ${polarityPage.status}`);
+    check('polarity: a Yes declared normal that gives advice is a blocker on the built service', up6.status === 303 && polarityPage.text.includes('Cannot be released: 1 blocker') && polarityPage.text.includes('declared as meaning that Yes is NORMAL') && polarityPage.text.includes('Yes/No meaning problems'), `${up6.status} ${polarityPage.status}`);
+
+    // The author's polarity line in the Word document itself (decision D78): no manifest at all.
+    const lineZip = makeZip([{ name: 'Trauma/Survey with a line.docx', data: wordDoc(wordP(wordT('CRT<2 secs ') + wordDd(['Select:', 'Yes. Needs IV fluids', 'No'])) + wordP(wordT('Yes means normal: capillary refill time under 2 seconds')) + wordP(wordT('Seizure ') + wordDd(['Select:', 'Yes. Needs a scan', 'No'])) + wordP(wordT('Yes means abnormal: a seizure'))) }]);
+    const up7 = await screenUpload(lineZip, 'polarity-line.zip');
+    const linePage = await ui(up7.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
+    check('polarity: a polarity line in the Word document makes the conflict a blocker, and only that one', up7.status === 303 && linePage.text.includes('Cannot be released: 1 blocker') && linePage.text.includes('in its polarity line') && linePage.text.includes('2 Yes/No questions. 2 have a polarity line beside them (1 normal, 1 abnormal)'), `${up7.status} ${linePage.status}`);
   } finally { child.kill('SIGTERM'); }
 }
 

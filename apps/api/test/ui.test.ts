@@ -368,7 +368,7 @@ describe('candidate rules and blockers on the review screen', () => {
     expect(page).toContain('Advice carried inside an option label (1)');
     expect(page).toContain('Formulas and worked examples');
     expect(page).toContain('Drug X 500 mg IV twice daily for 7 days');
-    expect(page).toContain('1 warning: option labels that carry advice.');
+    expect(page).toContain('1 warning: 1 option label that carries advice.');
     expect(page).toContain('1 different option set; 1 of them uses');
   });
   it('says so on the list too', async () => {
@@ -380,6 +380,14 @@ describe('candidate rules and blockers on the review screen', () => {
     expect(a11yProblems((await detail(owner, blocked.id)).text)).toEqual([]);
     expect(a11yProblems((await get('/ui/imports', owner)).text)).toEqual([]);
   });
+  it('says in plain words what the authors have said Yes means', async () => {
+    const page = (await detail(await signIn('author'), blocked.id)).text;
+    expect(page).toContain('What Yes means');
+    expect(page).toContain('1 Yes/No question.');
+    expect(page).toContain('None has a polarity line beside it yet.');
+    expect(page).toContain('1 has no declaration at all.');
+    expect(page).toContain('starting &ldquo;Yes means normal:&rdquo; or &ldquo;Yes means abnormal:&rdquo;');
+  });
   it('shows an import with no candidates plainly, and an older import without the list at all', async () => {
     expect((await detail(await signIn('author'), accepted.id)).text).toContain('None were found in the text.');
     const rep = scenario('8'.repeat(64));
@@ -387,5 +395,6 @@ describe('candidate rules and blockers on the review screen', () => {
     const page = await detail(await signIn('author'), old.id);
     expect(page.status).toBe(200);
     expect(page.text).not.toContain('Rules and calculations found');
+    expect(page.text).not.toContain('What Yes means');
   });
 });

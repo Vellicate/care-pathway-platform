@@ -1,7 +1,7 @@
 const MB = 1024 * 1024;
 
 /** Bump whenever a change could alter a report. A stored report is reused only for the same bytes, limits and version (AT-15). */
-export const IMPORTER_VERSION = '2026.12.5';
+export const IMPORTER_VERSION = '2026.12.6';
 
 /**
  * Intake limits (design pack DP-04 section 3.1, accepted under DQ-08; configurable per environment, ZIP-16).
