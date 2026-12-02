@@ -54,3 +54,23 @@ export function bearerToken(req: IncomingMessage): string | null {
   const m = /^Bearer ([A-Za-z0-9._~-]{20,200})$/.exec(h);
   return m ? m[1]! : null;
 }
+
+const BINARY_TYPES = new Set(['application/zip', 'application/x-zip-compressed', 'application/octet-stream']);
+
+/** Read an uploaded file with a hard cap. The declared length is checked first, then the bytes actually received. */
+export async function readBinary(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+  if (!BINARY_TYPES.has(type)) throw new HttpError(415, 'unsupported_media_type');
+  const declared = Number(req.headers['content-length'] ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) throw new HttpError(413, 'payload_too_large');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = chunk as Buffer;
+    size += buf.length;
+    if (size > maxBytes) throw new HttpError(413, 'payload_too_large');
+    chunks.push(buf);
+  }
+  if (size === 0) throw new HttpError(400, 'bad_request');
+  return Buffer.concat(chunks);
+}

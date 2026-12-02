@@ -2,6 +2,10 @@ import { InMemoryAuditLog, verifyChain } from '@care-pathway/audit';
 import { ConfigError, loadConfig } from '@care-pathway/config';
 import { PostgresAuditStore, PostgresDirectory, PostgresRecordStore, PostgresSessionStore, checkDatabase, createPool, describeConnectionString, type DatabaseHealth, type Pool } from '@care-pathway/adapters-postgres';
 import { SessionService } from '@care-pathway/sessions';
+import { PRODUCTION_LIMITS, TEST_TIER_LIMITS, intakeInSandbox, networkIsolationAvailable } from '@care-pathway/zip-intake';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp, type DatabaseProbe } from './server.js';
 import type { ApiServices } from './services.js';
 
@@ -93,6 +97,12 @@ if (pool) {
     },
     ...(config.testLoginEnabled ? { testLoginSecret: process.env['TEST_LOGIN_SECRET'] as string } : {}),
   };
+  // The importer's safe intake runs in a separate sandboxed process (the worker file is built next to this one).
+  const workerPath = process.env['INTAKE_WORKER_PATH'] ?? join(dirname(fileURLToPath(import.meta.url)), 'intake-worker.mjs');
+  const limits = config.env === 'production' ? PRODUCTION_LIMITS : TEST_TIER_LIMITS;
+  const intakeEnabled = existsSync(workerPath);
+  if (intakeEnabled) services = { ...services, intake: { maxBytes: limits.maxCompressedBytes, run: (zip) => intakeInSandbox(zip, limits, { workerPath, isolateNetwork: true }) } };
+  log('info', 'importer intake', { enabled: intakeEnabled, maxUploadMb: Math.round(limits.maxCompressedBytes / 1048576), networkIsolationAvailable: networkIsolationAvailable() });
   log('info', 'protected routes enabled', { testLogin: config.testLoginEnabled, testClinicalScope: config.testClinicalScope });
 } else if (config.testLoginEnabled) {
   log('error', 'refusing to start: the test login needs a database (set APP_DATABASE_URL)');

@@ -4,7 +4,7 @@ import type { AppConfig } from '@care-pathway/config';
 import { RecordError, assertSyntheticLabel, deriveView, validatePayload, verifyHistory, type EventRequest } from '@care-pathway/clinical-record';
 import { DEFAULT_POLICY_CONFIG, ROLES, decide, type Action, type PolicyConfig, type Resource, type Role, type Subject } from '@care-pathway/policy';
 import { SessionError, subjectFromSession, type SessionClaims } from '@care-pathway/sessions';
-import { HttpError, bearerToken, readJsonObject, sendJson } from './http.js';
+import { HttpError, bearerToken, readBinary, readJsonObject, sendJson } from './http.js';
 import type { ApiServices } from './services.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -13,6 +13,9 @@ const PRIVILEGED_ROLES: readonly Role[] = ['administrator', 'clinical_owner', 's
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const safeEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
+
+// Test tier: one import check at a time (DP-04: concurrent imports 1).
+let importBusy = false;
 
 // Crude brake on guessing the test-login secret: at most 10 failures a minute for the whole service.
 const failures: number[] = [];
@@ -126,6 +129,25 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       await services.directory.grantRole(a.claims.tenantId, { userId: target, role: role as Role, grantedBy: a.claims.userId });
       await services.audit.append(a.claims.tenantId, { actorId: a.claims.userId, action: 'role.granted', resourceType: 'user', resourceId: target, outcome: 'success', correlationId, refs: { role } });
       return reply(ctx, 200, { granted: true, userId: target, role });
+    }
+
+    // ---- importer: safe intake check of an uploaded ZIP (a dry run: nothing is stored)
+    if (path === '/v0/imports/check') {
+      if (!services.intake) throw new HttpError(404, 'not_found');
+      if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+      const a = await authenticate(ctx);
+      const d = await authorize(ctx, a, 'package.upload', { type: 'import', tenantId: a.claims.tenantId });
+      if (!d.allowed) return reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
+      if (importBusy) throw new HttpError(429, 'busy');
+      importBusy = true;
+      try {
+        const zip = await readBinary(req, services.intake.maxBytes);
+        const out = await services.intake.run(zip);
+        await services.audit.append(a.claims.tenantId, { actorId: a.claims.userId, action: 'import.checked', resourceType: 'import', resourceId: out.report.sha256.slice(0, 32), outcome: 'success', correlationId, refs: { accepted: String(out.report.accepted) } });
+        return reply(ctx, 200, { ...out.report, sandbox: out.sandbox, note: 'Dry run: nothing was stored or changed.' });
+      } finally {
+        importBusy = false;
+      }
     }
 
     // ---- clinical record shell (synthetic data only until real sign-in and the scope matrix exist)
