@@ -94,6 +94,23 @@ describe('conflicts and the base-plus-extension proposal (the Monitor example)',
     const v = r.conflicts[0]!.variants!;
     expect(v.extensions[0]!.removes.length + v.extensions[0]!.adds.length).toBe(1);
   });
+  it('shows text a version adds, such as guidance after a field, but not text that is only the fields\' own labels', () => {
+    const r = analyseLibrary([
+      ld('A/Monitor.docx', [...text(['Pulse', 'BMG']), para('Pulse'), para('BMG')]),
+      ld('B/Monitor.docx', [...text(['Pulse', 'BMG']), para('Pulse'), para('BMG Correct hypoglycaemia.')]),
+    ]);
+    const e = r.conflicts[0]!.variants!.extensions[0]!;
+    expect(e.textAdds).toEqual(['BMG Correct hypoglycaemia.']);
+    expect(e.description).toBe('adds the text "BMG Correct hypoglycaemia."');
+    expect(e.containsBase).toBe(true);
+    // a paragraph made only of label words is not reported as extra text
+    const labels = analyseLibrary([ld('A/S.docx', [...text(['Pulse on both sides : Rt', 'Lt']), para('Pulse on both sides : Rt Lt')]), ld('B/S.docx', text(['Pulse on both sides : Rt', 'Lt']))]);
+    expect(labels.conflicts[0]!.variants!.extensions[0]!.textAdds).toEqual([]);
+  });
+  it('says so plainly when only formatting differs', () => {
+    const r = analyseLibrary([ld('A/S.docx', [...text(['x']), para('one'), para('two')]), ld('B/S.docx', [...text(['x']), para('two'), para('one')])]);
+    expect(r.conflicts[0]!.variants!.extensions[0]!.description).toBe('the fields are the same; only formatting or the order of the text differs');
+  });
   it('counts labels that carry guidance text (to be separated)', () => {
     const long = 'BMG (if below 4 mmol give glucose and recheck in fifteen minutes and tell the senior doctor immediately)';
     const r = analyseLibrary([ld('A/S.docx', text([long])), ld('B/S.docx', text(['BMG']))]);

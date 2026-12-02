@@ -22,6 +22,9 @@ export interface ExtensionProposal {
   readonly adds: readonly FieldRef[];
   readonly removes: readonly FieldRef[];
   readonly changed: readonly { label: string; from: readonly string[]; to: readonly string[] }[];
+  /** Paragraph text the version has and the base lacks (text that is only a field's own label is not counted). Guidance text shows up here. */
+  readonly textAdds: readonly string[];
+  readonly textRemoves: readonly string[];
   /** True when every field of the base is present, unchanged, in this version (a pure extension). */
   readonly containsBase: boolean;
   readonly similarity: number;
@@ -56,7 +59,7 @@ function fieldsOf(els: readonly CanonicalElement[]): FieldRef[] {
 }
 const sameField = (a: FieldRef, b: FieldRef) => a.type === b.type && JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null);
 
-interface Ver { hash: string; kind: SectionKind; docs: LibraryDoc[]; fields: FieldRef[]; images: number; paragraphs: number }
+interface Ver { hash: string; kind: SectionKind; docs: LibraryDoc[]; fields: FieldRef[]; images: number; paragraphs: number; texts: string[] }
 
 function diff(base: Ver, v: Ver): Omit<ExtensionProposal, 'contentHash' | 'suggestedName' | 'description' | 'usedIn'> {
   const a = new Map(base.fields.map((f) => [f.key, f])); const b = new Map(v.fields.map((f) => [f.key, f]));
@@ -64,8 +67,15 @@ function diff(base: Ver, v: Ver): Omit<ExtensionProposal, 'contentHash' | 'sugge
   const removes = base.fields.filter((f) => !b.has(f.key));
   const changed = base.fields.filter((f) => b.has(f.key) && !sameField(f, b.get(f.key)!)).map((f) => ({ label: f.label, from: f.options ?? [], to: b.get(f.key)!.options ?? [] }));
   const identical = base.fields.filter((f) => b.has(f.key) && sameField(f, b.get(f.key)!)).length;
+  const extraText = (from: Ver, other: Ver) => {
+    // A paragraph made only of the words of that version's own field labels is just the labels; anything else is real text.
+    const words = new Set(from.fields.flatMap((f) => f.label.toLowerCase().split(/\s+/)));
+    const otherTexts = new Set(other.texts.map((t) => t.toLowerCase()));
+    return from.texts.filter((t) => !otherTexts.has(t.toLowerCase()) && !t.toLowerCase().split(/\s+/).every((w) => words.has(w))).slice(0, 5).map((t) => t.slice(0, 120));
+  };
+  const textAdds = extraText(v, base); const textRemoves = extraText(base, v);
   const union = new Set([...a.keys(), ...b.keys()]).size;
-  return { adds, removes, changed, containsBase: removes.length === 0 && changed.length === 0, similarity: union === 0 ? 1 : Math.round((identical / union) * 1000) / 1000 };
+  return { adds, removes, changed, textAdds, textRemoves, containsBase: removes.length === 0 && changed.length === 0, similarity: union === 0 ? 1 : Math.round((identical / union) * 1000) / 1000 };
 }
 
 const list = (fs: readonly { label: string }[]) => fs.slice(0, 4).map((f) => f.label.slice(0, 30)).join(', ') + (fs.length > 4 ? `, and ${fs.length - 4} more` : '');
@@ -74,7 +84,9 @@ function describe(d: ReturnType<typeof diff>): string {
   if (d.adds.length) parts.push(`adds ${list(d.adds)}`);
   if (d.removes.length) parts.push(`removes ${list(d.removes)}`);
   if (d.changed.length) parts.push(`changes the options of ${list(d.changed)}`);
-  return parts.length ? parts.join('; ') : 'differs only outside the fields';
+  if (d.textAdds.length) parts.push(`adds the text ${d.textAdds.slice(0, 2).map((t) => `"${t.slice(0, 80)}"`).join(' and ')}`);
+  if (d.textRemoves.length) parts.push(`removes the text ${d.textRemoves.slice(0, 2).map((t) => `"${t.slice(0, 80)}"`).join(' and ')}`);
+  return parts.length ? parts.join('; ') : 'the fields are the same; only formatting or the order of the text differs';
 }
 
 function propose(versions: Ver[]): VariantProposal {
@@ -101,7 +113,8 @@ export function analyseLibrary(docs: readonly LibraryDoc[]): LibraryReport {
     const images = d.elements.filter((e) => e.type === 'image').length;
     const paragraphs = d.elements.filter((e) => e.type === 'paragraph' || e.type === 'heading').length;
     const kind: SectionKind = fields.length > 0 ? 'form' : images > 0 ? 'annotation' : 'text';
-    return { doc: d, name: fileKey(d.path), hash: contentHash(d.elements), kind, fields, images, paragraphs };
+    const texts = d.elements.flatMap((e) => (e.type === 'paragraph' || e.type === 'heading' ? [norm(e.text)] : []));
+    return { doc: d, name: fileKey(d.path), hash: contentHash(d.elements), kind, fields, images, paragraphs, texts };
   });
 
   const byName = new Map<string, typeof items>();
@@ -117,7 +130,7 @@ export function analyseLibrary(docs: readonly LibraryDoc[]): LibraryReport {
       if (same.length < 2) continue;
       const byHash = new Map<string, Ver>();
       for (const g of same) {
-        const v = byHash.get(g.hash) ?? { hash: g.hash, kind, docs: [], fields: g.fields, images: g.images, paragraphs: g.paragraphs };
+        const v = byHash.get(g.hash) ?? { hash: g.hash, kind, docs: [], fields: g.fields, images: g.images, paragraphs: g.paragraphs, texts: g.texts };
         v.docs.push(g.doc); byHash.set(g.hash, v);
       }
       const versions = [...byHash.values()].sort((x, y) => new Set(y.docs.map((d) => d.group)).size - new Set(x.docs.map((d) => d.group)).size || y.docs.length - x.docs.length || x.hash.localeCompare(y.hash));

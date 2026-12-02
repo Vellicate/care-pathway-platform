@@ -19,7 +19,8 @@ D61 manifest.json, one per package folder. D62 shared-library folders need no hu
 | N1 | Storing imports keeps the owner's **pathway documents** (not patient data) in the Voroa test database, which is otherwise synthetic only (D4). Is that acceptable? Storing is off unless `ALLOW_PATHWAY_CONTENT_STORAGE=true` is set | Product owner, counsel | The unapproved corpus has unknown sources and licences (D51), and Voroa is a test tier |
 | N2 | The exact mapping of the "Elbow Lt" and "Elbow Rt" links: which drawings does each open (D66)? | Dr. Suresh's Team | Needed before the importer can map them |
 | N3 | When a package is imported again with changes, do earlier decisions carry over? | Dr. Suresh's Team | Built so that identical bytes return the same import and any change is a new import with fresh decisions |
-| N4 | Wound and Unconscious patient folders as `.docx` in a ZIP (C6) | Dr. Suresh's Team | You said you will supply them |
+| N4 | ~~Wound and Unconscious patient folders as `.docx`~~ **Already supplied**: the small ZIP of 19 November holds them (17 Word files) and reproduces the design's counts (see `docs/IMPORTER.md`). I had overlooked it. The new `unconsciouspatient.zip` can be checked the same way | | Done |
+| N5 | Which of the 14 documents with no match is "Other observations" (D66)? None of the 14 is named that. Is it a fifteenth, or linked under another name? | Dr. Suresh's Team | The design expects 14 placeholders |
 
 ## D. Hosting and sovereignty (ADR-028), all still open except D9
 | # | Decision or input | Owner | Note |
