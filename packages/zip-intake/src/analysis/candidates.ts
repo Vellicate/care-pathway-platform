@@ -243,3 +243,35 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
   out.sort((a, b) => (a.severity === b.severity ? a.file.localeCompare(b.file) || a.paragraph - b.paragraph : a.severity === 'blocker' ? -1 : b.severity === 'blocker' ? 1 : a.severity === 'warning' ? -1 : 1));
   return { candidates: out, counts, blockers: out.filter((c) => c.severity === 'blocker').length, warnings: out.filter((c) => c.severity === 'warning').length, adviceOptionSets: { total: adviceSets.size, yesPeriod: adviceYesPeriod.size }, truncated, polarity: polarityTotals };
 }
+
+// ---- reviewing candidates (the clinical owner's step before any rule is built)
+
+/** The kinds the clinical owner reviews. A blocker, and a Yes/No meaning problem, are fixed in the document instead. */
+export const TRIAGE_TYPES: readonly CandidateType[] = ['scoring', 'criteria_list', 'threshold', 'dose_regimen', 'formula', 'advice_in_option', 'conditional'];
+export const POPULATIONS = ['adult', 'child', 'pregnancy', 'mixed', 'not_applicable'] as const;
+export type Population = (typeof POPULATIONS)[number];
+
+export interface CandidateGroup {
+  /** Stable for the same kind and the same text, so the owner decides it once however often it appears. */
+  readonly id: string;
+  readonly type: CandidateType;
+  readonly source: string;
+  readonly numbers: readonly NumberUnit[];
+  readonly occurrences: readonly { file: string; paragraph: number }[];
+  readonly proposed: Readonly<Record<string, unknown>>;
+}
+const groupText = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').replace(/[^\p{L}\p{N}<>=\u2265\u2264%./ -]/gu, '').trim();
+
+/** The candidates the owner reviews, identical ones together (the same Glasgow Coma Scale block in seven documents is one item). */
+export function groupCandidates(c: CandidateReport | undefined): CandidateGroup[] {
+  if (!c) return [];
+  const map = new Map<string, { type: CandidateType; source: string; numbers: readonly NumberUnit[]; occurrences: { file: string; paragraph: number }[]; proposed: Readonly<Record<string, unknown>> }>();
+  for (const x of c.candidates) {
+    if (x.severity === 'blocker' || !TRIAGE_TYPES.includes(x.type)) continue;
+    const id = createHash('sha256').update(`${x.type}|${groupText(x.source)}`).digest('hex').slice(0, 16);
+    const g = map.get(id);
+    if (g) g.occurrences.push({ file: x.file, paragraph: x.paragraph });
+    else map.set(id, { type: x.type, source: x.source, numbers: x.numbers, occurrences: [{ file: x.file, paragraph: x.paragraph }], proposed: x.proposed });
+  }
+  return [...map.entries()].map(([id, g]) => ({ id, ...g })).sort((a, b) => TRIAGE_TYPES.indexOf(a.type) - TRIAGE_TYPES.indexOf(b.type));
+}

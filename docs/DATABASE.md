@@ -25,6 +25,10 @@ PostgreSQL is the canonical database in every environment (decision D29). Target
 
 `import_object` (the original upload, only for accepted uploads, content-addressed), `import_job` (the checked upload's report; one per set of identical bytes, importer version and limits) and `import_decision` (what people decide, in order, with who and when) are tenant-scoped with forced row-level security, tenant-aware foreign keys, and **no way to update, delete or truncate** (triggers, even for a superuser, including a cascading truncate); the application role can only read and insert. They hold pathway documents, which are not patient data, so the patient data-mode guard does not apply to them; storing is opt-in in the service.
 
+### Candidate reviews (migration 0006)
+
+Migration 0006 adds `candidate` to the kinds `import_decision` accepts (the clinical owner's review of a candidate rule). The table stays append-only. Run `scripts/voroa-db-setup.ps1` again after deploying a version that needs it.
+
 ## How the application uses it
 
 All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appRole }, fn)`. It opens a transaction, switches to the unprivileged role, and sets the tenant and data-mode context for that transaction only, so nothing leaks to the next user of a pooled connection.

@@ -10,8 +10,9 @@ import type { ApiServices } from '../services.js';
 import { APP_CSS } from './css.js';
 import { esc, type Flash } from './html.js';
 import { UI_TENANT, UI_USERS, userLabel } from './users.js';
+import { CANDIDATE_TYPES, POPULATIONS, TRIAGE_TYPES, type CandidateType } from '@care-pathway/zip-intake';
 import { MultipartError, boundaryOf, parseMultipart, uploadNameFrom } from './multipart.js';
-import { historyPage, importPage, importsPage, messagePage, signInPage, type PageUser } from './views.js';
+import { candidatesPage, historyPage, importPage, importsPage, messagePage, signInPage, type CandidatesView, type PageUser } from './views.js';
 
 /**
  * The screens: server-rendered pages with no JavaScript. Sign-in is the TEST sign-in (it exists only when a test-login secret is
@@ -129,11 +130,31 @@ async function page(r: R, s: Session, job: ImportJob, flash?: Flash, status = 20
   send(r, status, importPage(r.config.banner, s.user, job, progress(job.report, decisions), decisions, flash));
 }
 
+const DEFAULT_VIEW = (t: CandidateType = TRIAGE_TYPES[0]!): CandidatesView => ({ type: t, page: 1, show: 'all' });
+/** "type|page|show" from a form, or from the address: anything else is ignored, so no one can send the browser elsewhere. */
+function viewFrom(type: string | null, page: string | null, show: string | null): CandidatesView | null {
+  if (!type || !(CANDIDATE_TYPES as readonly string[]).includes(type)) return null;
+  const n = Number(page ?? '1');
+  return { type: type as CandidateType, page: Number.isInteger(n) && n >= 1 && n <= 5000 ? n : 1, show: show === 'open' ? 'open' : 'all' };
+}
+function returnFrom(value: string | null): CandidatesView | null { const [t, p, sh] = (value ?? '').split('|'); return value ? viewFrom(t ?? null, p ?? null, sh ?? null) : null; }
+async function reviewPage(r: R, s: Session, job: ImportJob, v: CandidatesView, flash?: Flash, status = 200): Promise<void> {
+  const decisions = await r.services.imports!.store.decisions(s.a.claims.tenantId, job.id);
+  send(r, status, candidatesPage(r.config.banner, s.user, job, decisions as ImportDecision[], v, flash));
+}
+
 /** Turn a submitted form into the same decision the JSON route takes. The server looks up what it needs; it trusts only the choices. */
 function bodyFromForm(form: URLSearchParams, job: ImportJob): Record<string, unknown> {
   const kind = form.get('kind') ?? ''; const subject = form.get('subject') ?? ''; const choice = form.get('choice') ?? '';
   const note = (form.get('note') ?? '').trim();
   const bad = (m: string) => new DecisionError('INVALID', m);
+  if (kind === 'candidate') {
+    // The owner's review of a candidate rule: what it is, and (for a rule) its population. A population is ignored for information only.
+    const outcome = form.get('outcome') ?? '';
+    if (outcome === '') throw bad('Choose what this is before saving.');
+    if (outcome === 'rule' && !(POPULATIONS as readonly string[]).includes(form.get('population') ?? '')) throw bad('Choose a population for the rule before saving.');
+    return { kind, subject, ...(note ? { note } : {}), choice: outcome === 'rule' ? { outcome, population: form.get('population') ?? '' } : { outcome } };
+  }
   if (choice === '') throw bad('Choose one of the options before saving.');
   const a = job.report.analysis;
   const out: Record<string, unknown> = { kind, subject, ...(note ? { note } : {}) };
@@ -265,7 +286,7 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
       }
     }
 
-    const m = /^\/ui\/imports\/([^/]+)(?:\/(history|decide))?$/.exec(path);
+    const m = /^\/ui\/imports\/([^/]+)(?:\/(history|decide|candidates))?$/.exec(path);
     if (!m) throw new HttpError(404, 'not_found');
     const importId = m[1]!;
     if (!UUID.test(importId)) return deny(r, s, 404, 'Not found', 'There is no such import.');
@@ -278,12 +299,17 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
       if (!sameSite(req) || !same(form.get('_csrf') ?? '', s.csrf)) return deny(r, s, 403, 'Request refused', 'This request could not be checked, so it was refused. Go back, reload the page and try again.');
       const job = await store.get(tenantId, importId);
       if (!job) return deny(r, s, 404, 'Not found', 'There is no such import.');
+      const back = returnFrom(form.get('return'));
+      const fail = (text: string, status: number) => (back
+        ? reviewPage(r, s, job, { ...back, prefill: { subject: form.get('subject') ?? '', outcome: form.get('outcome') ?? '', population: form.get('population') ?? '', note: (form.get('note') ?? '').slice(0, 500), error: text } }, { kind: 'error', text: 'The review was not saved. The reason is shown at the item.' }, status)
+        : page(r, s, job, { kind: 'error', text }, status));
       try {
         const out = await recordImportDecision(s.ctx, s.a, importId, bodyFromForm(form, job));
-        if ('denied' in out) return void (await page(r, s, job, { kind: 'error', text: out.denied.reasons.join(' ') || 'You are not allowed to decide this.' }, 403));
+        if ('denied' in out) return void (await fail(out.denied.reasons.join(' ') || 'You are not allowed to decide this.', 403));
+        if (back) return redirect(r, `/ui/imports/${importId}/candidates?type=${back.type}&page=${back.page}&show=${back.show}&saved=1#${back.show === 'open' ? 'group-list' : `g-${form.get('subject') ?? ''}`.replace(/[^A-Za-z0-9_-]/g, '')}`);
         return redirect(r, `/ui/imports/${importId}?saved=1#open-items`);
       } catch (e) {
-        if (e instanceof DecisionError) return void (await page(r, s, job, { kind: 'error', text: e.message }, e.code === 'UNKNOWN_SUBJECT' ? 422 : e.code === 'NOT_ACCEPTED' ? 409 : 400));
+        if (e instanceof DecisionError) return void (await fail(e.message, e.code === 'UNKNOWN_SUBJECT' ? 422 : e.code === 'NOT_ACCEPTED' ? 409 : 400));
         throw e;
       }
     }
@@ -293,6 +319,10 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
     if (!d.allowed) return deny(r, s, 403, 'Not allowed', d.reasons.join(' '));
     const job = await store.get(tenantId, importId);
     if (!job) return deny(r, s, 404, 'Not found', 'There is no such import.');
+    if (m[2] === 'candidates') {
+      const v = viewFrom(url.searchParams.get('type') ?? TRIAGE_TYPES[0]!, url.searchParams.get('page'), url.searchParams.get('show')) ?? DEFAULT_VIEW();
+      return void (await reviewPage(r, s, job, v, url.searchParams.get('saved') === '1' ? { kind: 'ok', text: 'Your review was recorded.' } : undefined));
+    }
     if (m[2] === 'history') return send(r, 200, historyPage(config.banner, s.user, job, await store.decisions(tenantId, importId) as ImportDecision[]));
     const up = url.searchParams.get('uploaded');
     const flash: Flash | undefined = url.searchParams.get('saved') === '1' ? { kind: 'ok', text: 'Your decision was recorded.' }

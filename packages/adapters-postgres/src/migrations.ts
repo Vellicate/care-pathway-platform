@@ -334,10 +334,17 @@ REVOKE ALL ON cp.import_object, cp.import_job, cp.import_decision FROM PUBLIC;
 GRANT SELECT, INSERT ON cp.import_object, cp.import_job, cp.import_decision TO care_app;
 `;
 
+const candidateDecisions = `
+-- Decision kind "candidate": the clinical owner's review of a candidate rule (needs a rule, or information only). Append-only like the rest.
+ALTER TABLE cp.import_decision DROP CONSTRAINT import_decision_kind_check;
+ALTER TABLE cp.import_decision ADD CONSTRAINT import_decision_kind_check CHECK (kind IN ('hub', 'link', 'conflict', 'duplicate', 'library', 'candidate'));
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: '0001', name: 'foundation', sql: foundation },
   { version: '0002', name: 'ledger_read', sql: ledgerRead },
   { version: '0003', name: 'directory_and_sessions', sql: directoryAndSessions },
   { version: '0004', name: 'patients_and_history', sql: patientsAndHistory },
   { version: '0005', name: 'imports', sql: imports },
+  { version: '0006', name: 'candidate_decisions', sql: candidateDecisions },
 ];

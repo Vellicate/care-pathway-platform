@@ -176,7 +176,26 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const up5 = await screenUpload(conflictZip, 'unit-conflict.zip');
     const blockedPage = await ui(up5.headers.get('location') ?? '/ui/imports', { headers: { cookie: cookieJar } });
     check('candidates: a unit conflict is a blocker on the built service', up5.status === 303 && blockedPage.text.includes('Cannot be released: 1 blocker') && blockedPage.text.includes('Issues to fix before release'), `${up5.status} ${blockedPage.status}`);
-    check('candidates: the rules found are listed, as listed only', blockedPage.text.includes('Listed only.') && blockedPage.text.includes('Conditional instructions (1)'));
+    check('candidates: the rules found are listed, as listed only', blockedPage.text.includes('Listed only.') && blockedPage.text.includes('>Conditional instructions</a>'));
+
+    // The clinical owner's review of a candidate rule on the built service, with the real sandbox.
+    const originHdr = `http://127.0.0.1:${port}`;
+    const ownerLogin = await fetch(`${originHdr}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: originHdr }, body: new URLSearchParams({ who: 'clinical_owner', secret }) });
+    const ownerJar = ownerLogin.headers.getSetCookie().map((c) => c.split(';')[0]!).join('; ');
+    const importPath = (up5.headers.get('location') ?? '').split('?')[0] ?? '';
+    const reviewPageOwner = await ui(`${importPath}/candidates?type=conditional`, { headers: { cookie: ownerJar } });
+    const subjectMatch = /name="subject" value="([0-9a-f]{16})"/.exec(reviewPageOwner.text);
+    const reviewForm = (jar: string, pageText: string, fields: Record<string, string>) => ui(`${importPath}/decide`, { method: 'POST', headers: { cookie: jar, origin: originHdr, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _csrf: /name="_csrf" value="([0-9a-f]+)"/.exec(pageText)?.[1] ?? '', kind: 'candidate', subject: subjectMatch?.[1] ?? '', return: 'conditional|1|all', ...fields }) });
+    check('review: the owner sees the candidate with a form', reviewPageOwner.status === 200 && Boolean(subjectMatch) && reviewPageOwner.text.includes('Give fluids if systolic pressure is below 90'));
+    const authorTry = await reviewForm(cookieJar, (await ui(`${importPath}/candidates?type=conditional`, { headers: { cookie: cookieJar } })).text, { outcome: 'information' });
+    check('review: an author may not review a candidate', authorTry.status === 403, String(authorTry.status));
+    const noPop = await reviewForm(ownerJar, reviewPageOwner.text, { outcome: 'rule', population: '' });
+    check('review: a rule without a population is refused in plain words', noPop.status === 400 && noPop.text.includes('Choose a population for the rule before saving.'), String(noPop.status));
+    const saved = await reviewForm(ownerJar, reviewPageOwner.text, { outcome: 'rule', population: 'adult', note: 'needs building' });
+    const after = await ui(`${importPath}/candidates?type=conditional`, { headers: { cookie: ownerJar } });
+    check('review: the owner saves a review and it shows as reviewed', saved.status === 303 && after.text.includes('Needs a rule (Adult)') && after.text.includes('1 of 1 different items reviewed'), `${saved.status}`);
+    const importAfter = await ui(importPath, { headers: { cookie: ownerJar } });
+    check('review: the review does not change the blocker', importAfter.text.includes('Cannot be released: 1 blocker') && importAfter.text.includes('Reviewed by the clinical owner: <strong>1 of'));
 
     // A declared meaning of Yes (decision D77), through the real sandbox: "CRT<2 secs" is normal, so a Yes that gives advice is a blocker.
     const polarityZip = makeZip([

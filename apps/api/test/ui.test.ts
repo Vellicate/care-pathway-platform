@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InMemoryAuditLog, verifyChain, type AuditEvent, type AuditEventInput } from '@care-pathway/audit';
 import { loadConfig } from '@care-pathway/config';
-import { findCandidates, type CanonicalElement } from '@care-pathway/zip-intake';
+import { findCandidates, groupCandidates, type CanonicalElement } from '@care-pathway/zip-intake';
 import { InMemoryImportStore, InMemoryObjectStore, type ImportJob } from '@care-pathway/imports';
 import type { Role } from '@care-pathway/policy';
 import { InMemorySessionStore, SessionService } from '@care-pathway/sessions';
@@ -359,17 +359,15 @@ describe('candidate rules and blockers on the review screen', () => {
     expect(page).toContain('stated per kilogram as a volume (3 ml/kg)');
     expect(page.indexOf('Issues to fix before release')).toBeLessThan(page.indexOf('What is left to decide'));
   });
-  it('lists the candidates by type, and says nothing is approved or run', async () => {
+  it('summarises the candidates by type with links to review them, and says nothing is approved or run', async () => {
     const page = (await detail(await signIn('author'), blocked.id)).text;
     expect(page).toContain('Rules and calculations found');
     expect(page).toContain('Listed only.');
     expect(page).toContain('nothing is ever run');
-    expect(page).toContain('Doses and regimens (2)');
-    expect(page).toContain('Advice carried inside an option label (1)');
-    expect(page).toContain('Formulas and worked examples');
-    expect(page).toContain('Drug X 500 mg IV twice daily for 7 days');
+    expect(page).toContain('Reviewed by the clinical owner: <strong>0 of 3</strong> different items');
+    expect(page).toContain(`href="/ui/imports/${blocked.id}/candidates?type=dose_regimen">Doses and regimens</a>`);
+    expect(page).toContain(`href="/ui/imports/${blocked.id}/candidates?type=advice_in_option">Advice carried inside an option label</a>`);
     expect(page).toContain('1 warning: 1 option label that carries advice.');
-    expect(page).toContain('1 different option set; 1 of them uses');
   });
   it('says so on the list too', async () => {
     const page = (await get('/ui/imports', await signIn('author'))).text;
@@ -396,5 +394,196 @@ describe('candidate rules and blockers on the review screen', () => {
     expect(page.status).toBe(200);
     expect(page.text).not.toContain('Rules and calculations found');
     expect(page.text).not.toContain('What Yes means');
+  });
+});
+
+describe('reviewing candidate rules on the screen', () => {
+  const pv = (n: number) => ({ file: 'x', fileSha256: 'h', paragraph: n, run: 0 });
+  const par = (text: string, n: number): CanonicalElement => ({ type: 'paragraph', text, style: '', prov: pv(n) });
+  const drop = (label: string, options: string[], n: number): CanonicalElement => ({ type: 'dropdown', label, options, defaultIndex: null, placeholderStripped: true, kind: 'form_field', prov: pv(n) });
+  let rv: ImportJob; let many: ImportJob; let polar: ImportJob;
+  const mk = async (name: string, hex: string, cands: ReturnType<typeof findCandidates>) => {
+    const rep = scenario(hex.repeat(64));
+    return store.create(UI_TENANT, { uploadedBy: AUTHOR, uploadName: name, sha256: hex.repeat(64), sizeBytes: 1, status: 'accepted', importerVersion: 'v1', limitsProfile: 'test', objectStored: true, report: { ...rep, analysis: { ...rep.analysis!, candidates: cands } } });
+  };
+  beforeAll(async () => {
+    rv = await mk('Review me', '5', findCandidates([{ path: 'Wound/Calc.docx', elements: [par('Drug X 500 mg IV twice daily for 7 days', 0), par('Dose: 5 mg/kg', 1), drop('Seizure?', ['Yes. Needs a scan', 'No'], 2), drop('Is the gap more than 2 mm?', ['Yes', 'No'], 3)] }, { path: 'Trauma/Other.docx', elements: [drop('Seizure?', ['Yes. Needs a scan', 'No'], 0)] }]));
+    many = await mk('Many to review', '4', findCandidates([{ path: 'Big/Many.docx', elements: Array.from({ length: 40 }, (_, i) => drop(`Question number ${i}?`, [`Yes. Needs scan ${i}`, 'No'], i)) }]));
+    polar = await mk('Meaning problems', '3', findCandidates([{ path: 'P/Doc.docx', elements: [par('Yes means normal: this describes nothing', 0), par('Some text', 1), par('Some more text', 2), par('Even more text', 3), drop('Pulse regular?', ['Yes', 'No'], 4), par('Yes means the pulse is regular', 5)] }]));
+  });
+  const groups = () => groupCandidates(rv.report.analysis!.candidates);
+  const gid = (type: string) => groups().find((g) => g.type === type)!.id;
+  const url = (id: string, q = 'type=dose_regimen') => `/ui/imports/${id}/candidates?${q}`;
+  const review = (jar: Jar, fields: Record<string, string>, id = rv.id) => decide(jar, { kind: 'candidate', ...fields }, id);
+  const decisionsOf = async (id = rv.id) => (await store.decisions(UI_TENANT, id)).filter((d) => d.kind === 'candidate');
+
+  it('groups what is the same: the same question in two documents is one item', () => {
+    expect(groups().map((g) => g.type)).toEqual(['threshold', 'dose_regimen', 'dose_regimen', 'advice_in_option']);
+    expect(groups().find((g) => g.type === 'advice_in_option')!.occurrences).toHaveLength(2);
+  });
+
+  it('shows the clinical owner each item with its text, where it is found, and a form', async () => {
+    const owner = await signIn('clinical_owner');
+    const page = await get(url(rv.id), owner);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('Candidate rules');
+    expect(page.text).toContain('Listed only.');
+    expect(page.text).toContain('Drug X 500 mg IV twice daily for 7 days');
+    expect(page.text).toContain('Found in Calc.docx');
+    expect(page.text).toContain('Not reviewed yet.');
+    expect(page.text).toContain('0 of 2 different items reviewed');
+    expect(forms(page.text)).toBe(2);
+    expect(page.text).toContain('This needs to become a rule');
+    expect(page.text).toContain('Information only, not a rule');
+    expect(page.text).toContain('name="return" value="dose_regimen|1|all"');
+    expect(a11yProblems(page.text)).toEqual([]);
+  });
+  it('words the choices for advice labels as guidance, and says how many different option sets there are', async () => {
+    const page = (await get(url(rv.id, 'type=advice_in_option'), await signIn('clinical_owner'))).text;
+    expect(page).toContain('This should become separate guidance that the owner approves');
+    expect(page).toContain('Leave it as it is: it is not guidance');
+    expect(page).toContain('1 different option set; 1 of them uses');
+    expect(page).toContain('Appears 2 times.');
+    expect(page).toContain('Found in Other.docx, Calc.docx');
+  });
+  it('lets an author and a reviewer read each item but not review it', async () => {
+    for (const who of ['author', 'second_reviewer'] as const) {
+      const page = (await get(url(rv.id), await signIn(who))).text;
+      expect(forms(page), who).toBe(0);
+      expect(page).toContain('Only the clinical owner reviews candidate rules.');
+      expect(a11yProblems(page), who).toEqual([]);
+      const r = await review(await signIn(who), { subject: gid('dose_regimen'), outcome: 'information', return: 'dose_regimen|1|all' });
+      expect(r.status, who).toBe(403);
+      expect(r.text).toContain('Only the clinical owner');
+    }
+    expect(await decisionsOf()).toEqual([]);
+  });
+
+  it('records the owner\'s review, returns to the same item, and shows it as reviewed', async () => {
+    const owner = await signIn('clinical_owner'); const id = gid('dose_regimen');
+    const r = await review(owner, { subject: id, outcome: 'rule', population: 'adult', note: 'needs a calculator', return: 'dose_regimen|1|all' });
+    expect(r.status).toBe(303);
+    expect(r.headers.get('location')).toBe(`/ui/imports/${rv.id}/candidates?type=dose_regimen&page=1&show=all&saved=1#g-${id}`);
+    const page = await get(r.headers.get('location')!.split('#')[0]!, owner);
+    expect(page.text).toContain('Your review was recorded.');
+    expect(page.text).toContain('Reviewed:</strong> Needs a rule (Adult) by Synthetic clinical owner');
+    expect(page.text).toContain('Note: needs a calculator');
+    expect(page.text).toContain('1 of 2 different items reviewed');
+    expect(page.text).toMatch(/value="rule" checked/);
+    expect(page.text).toMatch(/<option value="adult" selected>/);
+    expect((await decisionsOf()).map((d) => d.choice)).toEqual([{ outcome: 'rule', population: 'adult' }]);
+  });
+  it('counts the review on the import page, without changing what is left to decide', async () => {
+    const owner = await signIn('clinical_owner');
+    const page = (await detail(owner, rv.id)).text;
+    expect(page).toContain('Reviewed by the clinical owner: <strong>1 of 4</strong> different items (1 need a rule, 0 are information only)');
+    expect(page).toContain('0 of 7 decided');
+    expect(page).toContain('Decided (0)');
+  });
+  it('lets the latest review stand, and keeps the history, which says what each was about', async () => {
+    const owner = await signIn('clinical_owner'); const id = gid('dose_regimen');
+    await review(owner, { subject: id, outcome: 'information', population: 'child', note: 'on reflection', return: 'dose_regimen|1|all' });
+    expect((await decisionsOf()).map((d) => d.choice)).toEqual([{ outcome: 'rule', population: 'adult' }, { outcome: 'information' }]); // the population of an information item is ignored
+    const page = (await get(url(rv.id), owner)).text;
+    expect(page).toContain('Reviewed:</strong> Information only, not a rule');
+    expect(page).toContain('1 of 2 different items reviewed');
+    const history = (await get(`/ui/imports/${rv.id}/history`, owner)).text;
+    expect(history).toContain('Doses and regimens: ');
+    expect(history).toContain('Needs a rule (Adult)');
+    expect(history).toContain('Information only, not a rule');
+  });
+  it('shows only what is still to review when asked', async () => {
+    const owner = await signIn('clinical_owner');
+    const all = (await get(url(rv.id, 'type=dose_regimen&show=all'), owner)).text;
+    const open = (await get(url(rv.id, 'type=dose_regimen&show=open'), owner)).text;
+    expect(forms(all)).toBe(2);
+    expect(forms(open)).toBe(1);
+    expect(open).toContain('still to review (1)');
+    await review(owner, { subject: gid('advice_in_option'), outcome: 'information', return: 'advice_in_option|1|open' });
+    expect((await get(url(rv.id, 'type=advice_in_option&show=open'), owner)).text).toContain('Everything of this kind has been reviewed.');
+  });
+
+  it('says plainly what is wrong: a rule without a population, nothing chosen, an unknown item', async () => {
+    const owner = await signIn('clinical_owner'); const before = (await decisionsOf()).length;
+    const say = async (fields: Record<string, string>, status: number, text: string) => { const r = await review(owner, { return: 'dose_regimen|1|all', ...fields }); expect(r.status, JSON.stringify(fields)).toBe(status); expect(r.text).toContain(text); expect(r.text).toContain('Not saved.'); expect(r.text).toContain('Candidate rules'); expect(r.text).toContain(text); };
+    await say({ subject: gid('threshold'), outcome: 'rule', population: '' }, 400, 'Choose a population for the rule before saving.');
+    await say({ subject: gid('threshold'), outcome: 'rule', population: 'elderly' }, 400, 'Choose a population for the rule before saving.');
+    await say({ subject: gid('threshold') }, 400, 'Choose what this is before saving.');
+    await say({ subject: gid('threshold'), outcome: 'approved' }, 400, 'outcome&quot; must be');
+    await say({ subject: 'f'.repeat(16), outcome: 'information' }, 422, 'not in this import');
+    expect((await decisionsOf()).length).toBe(before);
+  });
+  it('keeps what the owner had chosen after a mistake, and shows the reason at the item', async () => {
+    const owner = await signIn('clinical_owner'); const id = gid('threshold');
+    const r = await review(owner, { subject: id, outcome: 'rule', population: '', note: 'keep this note', return: 'threshold|1|all' });
+    expect(r.status).toBe(400);
+    expect(r.text).toContain('The review was not saved. The reason is shown at the item.');
+    const item = r.text.slice(r.text.indexOf(`id="g-${id}"`));
+    expect(item.slice(0, item.indexOf('</form>'))).toContain('Choose a population for the rule before saving.');
+    expect(item).toMatch(/id="g-[0-9a-f]{16}-rule" name="outcome" value="rule" checked/);
+    expect(item).toContain('value="keep this note"');
+    expect(a11yProblems(r.text)).toEqual([]);
+  });
+  it('refuses a form without the token, or from another site', async () => {
+    const owner = await signIn('clinical_owner'); const before = (await decisionsOf()).length;
+    const fields = { kind: 'candidate', subject: gid('threshold'), outcome: 'information' };
+    expect((await post(`/ui/imports/${rv.id}/decide`, { ...fields, _csrf: 'f'.repeat(40) }, owner)).status).toBe(403);
+    expect((await post(`/ui/imports/${rv.id}/decide`, { ...fields, _csrf: csrfOf((await detail(owner, rv.id)).text) }, owner, { origin: 'https://evil.example' })).status).toBe(403);
+    expect((await decisionsOf()).length).toBe(before);
+  });
+  it('ignores a tampered return address: anything that is not a known kind goes to the import, and the rest is cleaned to known values', async () => {
+    const owner = await signIn('clinical_owner');
+    for (const ret of ['https://evil.example/x', '//evil.example', '../../etc|1|all', 'nonsense', '|1|all', 'scoring"><script>|1|all']) {
+      const r = await review(owner, { subject: gid('threshold'), outcome: 'information', return: ret });
+      expect(r.status, ret).toBe(303);
+      expect(r.headers.get('location'), ret).toBe(`/ui/imports/${rv.id}?saved=1#open-items`);
+    }
+    // a known kind with a junk page or show is brought back to safe values, and nothing from the form reaches the address
+    const cleaned = await review(owner, { subject: gid('threshold'), outcome: 'information', return: 'dose_regimen|abc|all"onmouseover=1' });
+    expect(cleaned.headers.get('location')).toBe(`/ui/imports/${rv.id}/candidates?type=dose_regimen&page=1&show=all&saved=1#g-${gid('threshold')}`);
+    const far = await review(owner, { subject: gid('threshold'), outcome: 'information', return: 'threshold|99999|all' });
+    expect(far.headers.get('location')).toContain('page=1');
+  });
+
+  it('pages a long list, 15 at a time, and keeps the person on the right page', async () => {
+    const owner = await signIn('clinical_owner');
+    const p1 = (await get(url(many.id, 'type=advice_in_option'), owner)).text;
+    expect(forms(p1)).toBe(15);
+    expect(p1).toContain('Page 1 of 3');
+    expect(p1).toContain('Next page');
+    expect(p1).not.toContain('Previous page');
+    const p3 = (await get(url(many.id, 'type=advice_in_option&page=3'), owner)).text;
+    expect(forms(p3)).toBe(10);
+    expect(p3).toContain('Previous page');
+    expect(p3).not.toContain('Next page');
+    expect((await get(url(many.id, 'type=advice_in_option&page=99'), owner)).text).toContain('Page 3 of 3'); // out of range is brought back
+    expect((await get(url(many.id, 'type=advice_in_option&page=abc'), owner)).text).toContain('Page 1 of 3');
+    expect(a11yProblems(p3)).toEqual([]);
+    const g = groupCandidates(many.report.analysis!.candidates)[16]!;
+    const r = await review(owner, { subject: g.id, outcome: 'information', return: 'advice_in_option|2|all' }, many.id);
+    expect(r.headers.get('location')).toContain('page=2');
+  });
+  it('shows an unknown or missing kind as the first kind, and an import with no candidates plainly', async () => {
+    const owner = await signIn('clinical_owner');
+    expect((await get(`/ui/imports/${rv.id}/candidates?type=nonsense`, owner)).status).toBe(200);
+    expect((await get(`/ui/imports/${rv.id}/candidates`, owner)).text).toContain('Numbers and thresholds in questions');
+    const none = (await get(`/ui/imports/${accepted.id}/candidates?type=scoring`, owner)).text;
+    expect(none).toContain('None of this kind were found.');
+  });
+  it('lists the Yes/No meaning problems read-only, as things to put right in the document', async () => {
+    const page = (await get(url(polar.id, 'type=polarity_conflict'), await signIn('clinical_owner'))).text;
+    expect(page).toContain('These are problems to put right in the document');
+    expect(page).toContain('not beside any Yes/No question');
+    expect(page).toContain('not whether it is normal or abnormal');
+    expect(forms(page)).toBe(0);
+    expect(a11yProblems(page)).toEqual([]);
+  });
+  it('is a clear message for an import that is not found, and needs a signed-in person', async () => {
+    const owner = await signIn('clinical_owner');
+    expect((await get(`/ui/imports/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}/candidates?type=scoring`, owner)).status).toBe(404);
+    expect((await get(`/ui/imports/not-an-id/candidates?type=scoring`, owner)).status).toBe(404);
+    const anon = await get(url(rv.id), {});
+    expect(anon.status).toBe(303);
+    expect(anon.headers.get('location')).toBe('/ui/signin');
   });
 });
