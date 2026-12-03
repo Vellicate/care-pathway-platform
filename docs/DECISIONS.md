@@ -102,5 +102,13 @@ The first review screen (`/ui`) was built in the same session: server-rendered p
 | D76 | **The local anaesthetic dose is 3 mg/kg** (S7), not 3 ml/kg. The stated dose in both Wound documents, and the "3 ml" in the formula line of the calculation document, are to be corrected by the owner's team and the ZIP uploaded again. The importer's blocker clears when the stated dose and its worked example use the same unit. The rest of the method (the worked examples, any maximum, an alternative with adrenaline) is still to be confirmed (I-01, D49) | Clinical owner |
 | D77 | **Capillary refill (S8):** "CRT<2 secs" means a capillary refill time under 2 seconds, which is generally normal. A Yes to it is therefore the normal answer, and the option "Yes. Needs IV fluids" contradicts it. This conflict blocks release, as the owner said earlier. How the document is corrected is for the owner's team | Clinical owner |
 
-To make D77 checkable, the manifest gets an optional **`polarity`** list declaring what Yes means for named questions; this is a proposal (question S9), not yet a decision.
+To make D77 checkable, the manifest got an optional **`polarity`** list declaring what Yes means for named questions (a proposal at the time; see D78).
+
+## Update 2 Dec 2026: where Yes is declared (S9)
+
+| ID | Decision | From |
+|---|---|---|
+| D78 | **The author writes a polarity line beside each Yes/No field in the document** (S9; the design's own route, DP-06 and ZIP-10). The importer reads it: "Yes means normal: ..." or "Yes means abnormal: ...", directly after the question (a line directly before it, or in the same paragraph, is read too). A normal Yes that gives advice is a blocker. The manifest `polarity` list stays only as an optional stop-gap for documents not yet edited; if a line and the manifest disagree the import is blocked | Owner |
+
+Not yet decided: the exact wording convention (question S10).
 

@@ -124,17 +124,30 @@ The screen shows blockers first ("Issues to fix before release"), then the candi
 
 **Reproducing the design's corpus figures (AT-03 to AT-07).** With all the real documents: 235 files, **1,111 dropdowns**, **1,053 "Select:" placeholders stripped**, **46 laterality selectors**, **688 text fields** (documents merged by content), **122 distinct option sets** (compared exactly, case included) and 907 media files all match the design exactly. Not reproduced exactly: distinct documents (232 by bytes, 226 by content; the design says 230) and advice option sets (the design says 44, "indicative"). Under the owner's rule (D75, whatever is written after Yes) the count is **49**; 43 of them use "Yes." exactly. The screen shows both.
 
-**Not done in this stage:** the rules editor and golden-case tests that turn a candidate into a rule (the owner's approval path), the population tags, drug-name recognition (a dose is recognised by its units with a route, frequency or duration), and the capillary-refill polarity conflict (ZIP-10), which also blocks release in the design. The likely instance is in the real documents (the question `CRT<2 secs` with the option `Yes. Needs IV fluids`, where a refill under 2 seconds is the normal range), but the importer cannot tell which way a threshold points until the owner declares the polarity of the question; that step is not built (question S8).
+**Not done in this stage:** the rules editor and golden-case tests that turn a candidate into a rule (the owner's approval path), the population tags, drug-name recognition (a dose is recognised by its units with a route, frequency or duration), and the form's Normal/Abnormal display, which will use the polarity lines.
 
-### What "Yes" means for a question (ZIP-10, decisions D76 and D77)
+### What "Yes" means for a question: the polarity line (ZIP-10, decisions D76 to D78)
 
-The importer cannot tell which way a threshold points: "CRT<2 secs" is a normal-range statement, while "GCS < 13" is an abnormal one. The author or owner therefore **declares** what Yes means, in the package's `manifest.json`:
+The importer cannot tell which way a threshold points: "CRT<2 secs" is a normal-range statement, while "GCS < 13" is an abnormal one. So **the author writes a polarity line beside each Yes/No question** (decision D78, the design's own route, DP-06):
 
-```json
-{ "polarity": [ { "question": "CRT<2 secs", "yes": "normal", "note": "owner, 2 Dec 2026" } ] }
+```
+CRT<2 secs                         [Yes / No]
+Yes means normal: capillary refill time under 2 seconds
 ```
 
-The question is matched ignoring case, spacing, the spaces around `<` and `>`, and a trailing question mark. **If Yes is declared normal and the Yes option gives advice, the import has a blocker**: a normal answer should not carry advice, and the document must be corrected and uploaded again. A declaration that matches no question in the package is reported as a likely typo. With the owner's statement as a declaration, the real Trauma primary survey produces exactly this blocker. This is a proposal for where to declare it (question S9); the design's other route, a polarity line written beside each Yes/No field, is not read yet.
+The line starts "Yes means normal:" or "Yes means abnormal:" (a trailing "(normal)" is read too). It may follow the question in the same paragraph, sit in the paragraph directly after it (the usual place), or directly before it. The importer **reads** it; it never decides what is normal. Polarity lines are kept out of the other detectors, so a line that mentions a number is not taken for a threshold or a dose.
+
+| Finding | Severity |
+|---|---|
+| A question declared "Yes means **normal**" whose Yes option gives advice (a normal answer should not carry advice) | **Blocker** |
+| The line and the manifest declare opposite meanings | **Blocker** |
+| A line that says what Yes means but not normal or abnormal (the form could not show Normal or Abnormal) | Warning |
+| A polarity line beside no Yes/No question | Warning |
+| Yes/No questions with no line | Counted on the screen ("What Yes means"), not listed one by one |
+
+The screen shows the counts: how many Yes/No questions, how many have a line (normal, abnormal, not stated), how many are declared only in the manifest, how many have none. **In the real documents there are 810 Yes/No questions and no polarity lines yet**; with the line "Yes means normal: ..." added in memory to the real `CRT<2 secs` question, the importer reports the blocker the owner described (D77), and with "Yes means abnormal" it does not. A one-page guide for authors is `docs/AUTHOR_POLARITY_LINE.md`, and `Polarity_line_demo.zip` (synthetic) shows each case on the screen.
+
+**Stop-gap.** The package's `manifest.json` can carry the same facts for documents not yet edited: `{"polarity": [{"question": "CRT<2 secs", "yes": "normal", "note": "owner, 2 Dec 2026"}]}`. The question is matched ignoring case, spacing, the spaces around `<` and `>`, and a trailing question mark; a declaration that matches no question is reported as a likely typo. A line in the document and the manifest must agree.
 
 **The local anaesthetic blocker (D76).** The owner states the dose is 3 mg/kg. The two Wound documents state it as 3 ml/kg in three places (the stated dose in each, and the formula line of the calculation document). Checked in memory on the real text: with the stated dose and the "3 ml" in the formula line both changed to mg, the blocker clears; changing only the stated dose leaves it, because the formula line still gives a volume per kilogram. The first document has no worked example, so the importer would not flag it by itself; a per-kilogram volume is legitimate for some fluids, so it is not flagged on its own.
 

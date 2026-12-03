@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { CanonicalElement } from '../canonical/types.js';
 import type { PolarityDeclaration } from './manifest.js';
+import { isYesNo, questionKey, readPolarity, type PolarityRead } from './polarity.js';
+export { questionKey } from './polarity.js';
 
 /**
  * Candidate rules (DP-04 section 7, stage 9). The importer FINDS, LISTS and CLASSIFIES; it never interprets and never runs
@@ -39,13 +41,23 @@ export interface CandidateReport {
   /** Distinct option sets with advice inside a "Yes" label, and how many of them use "Yes." exactly (the design's wording). */
   adviceOptionSets: { total: number; yesPeriod: number };
   truncated: boolean;
+  /** Yes/No questions and what the authors have said Yes means. Absent in reports stored by older importer versions. */
+  polarity: PolarityReport;
+}
+export interface PolarityReport {
+  /** Yes/No questions in the upload. */
+  yesNo: number;
+  /** With a polarity line beside them, and what it says. */
+  withLine: number; normal: number; abnormal: number; unstated: number;
+  /** Declared only in the manifest; and with no declaration at all. */
+  viaManifest: number; undeclared: number;
+  /** Polarity lines beside no Yes/No question. */
+  orphans: number;
 }
 export interface CandidateDoc { readonly path: string; readonly elements: readonly CanonicalElement[] }
 
 const CAP = 2000;
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** A question's text reduced for matching a declaration to it: case, spacing, spaces around comparison signs and a trailing "?" or ":" do not matter. */
-export const questionKey = (label: string): string => clean(label).toLowerCase().replace(/\s*([<>=\u2264\u2265])\s*/g, '$1').replace(/[\s?:.]+$/g, '');
 const cut = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}...` : s);
 // Operators are folded to plain ones so a worked example written with symbols can be read: ✖️ and * to ×, ➗ to ÷.
 const ops = (s: string) => s.replace(/\u2716\ufe0f?|\*/g, '×').replace(/\u2797/g, '÷');
@@ -85,7 +97,6 @@ const FORMULA = /(?<![A-Za-z])([A-Za-z][A-Za-z +]{1,40})\s*=\s*[^=]{0,80}[-+–�
 const CRITERIA_TITLE = /\b(indications?|criteria|risk factors?|red flags?|contra-?indications?)\b/i;
 const EXAMPLE = /\b(eg|for example|example|worked)\b|\be\.g\./i;
 
-const isYesNo = (options: readonly string[]) => options.some((o) => /^yes\b/i.test(o)) && options.some((o) => /^no\b/i.test(o));
 
 export interface CandidateOptions {
   /** The polarity declarations that apply to a document (those in its package's manifest). */
@@ -94,6 +105,7 @@ export interface CandidateOptions {
 export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOptions = {}): CandidateReport {
   const out: RuleCandidate[] = []; let truncated = false;
   const adviceSets = new Set<string>(); const adviceYesPeriod = new Set<string>();
+  const polarityTotals: PolarityReport = { yesNo: 0, withLine: 0, normal: 0, abnormal: 0, unstated: 0, viaManifest: 0, undeclared: 0, orphans: 0 };
   const byId = new Map<string, number>();
   const rank: Record<Severity, number> = { information: 0, warning: 1, blocker: 2 };
   const add = (c: Omit<RuleCandidate, 'id' | 'population' | 'status'>) => {
@@ -107,6 +119,13 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
 
   for (const d of docs) {
     const file = d.path;
+    const pol = readPolarity(d.elements, opts.polarity?.(file) ?? []);
+    const fieldAt = new Map(pol.fields.map((f) => [f.at, f]));
+    for (const f of pol.fields) {
+      polarityTotals.yesNo++;
+      if (f.line) { polarityTotals.withLine++; polarityTotals[f.line.polarity]++; } else if (f.manifest) polarityTotals.viaManifest++; else polarityTotals.undeclared++;
+    }
+    polarityTotals.orphans += pol.orphans.length;
     const texts: { text: string; para: number; kind: 'paragraph' | 'label' }[] = [];
     let run: { label: string; para: number }[] = [];
     const first = d.elements.find((e) => e.type === 'paragraph' || e.type === 'heading');
@@ -122,14 +141,16 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
     const els = d.elements;
     for (let i = 0; i < els.length; i++) {
       const el = els[i]!;
+      if (pol.lineElements.has(i)) continue; // a polarity line is not a rule, a score or a dose
       if (el.type === 'heading') { flushRun(); continue; }
       if (el.type === 'paragraph') {
-        texts.push({ text: el.text, para: el.prov.paragraph, kind: 'paragraph' });
+        const ptxt = pol.stripped.get(i) ?? el.text;
+        texts.push({ text: ptxt, para: el.prov.paragraph, kind: 'paragraph' });
         const nxt = els[i + 1];
         const isLabelOfNext = nxt !== undefined && (nxt.type === 'dropdown' || nxt.type === 'text_field') && clean(nxt.label) === clean(el.text);
-        if (!isLabelOfNext) flushRun({ text: el.text, para: el.prov.paragraph }); // a label paragraph belongs to the question after it and does not end the run
+        if (!isLabelOfNext) flushRun({ text: ptxt, para: el.prov.paragraph }); // a label paragraph belongs to the question after it and does not end the run
         // a titled list of short paragraphs: "Indications for ...", "Criteria for ...", "Risk factors"
-        if (CRITERIA_TITLE.test(el.text) && clean(el.text).length <= 150 && !isLabelOfNext) {
+        if (CRITERIA_TITLE.test(ptxt) && clean(ptxt).length <= 150 && !isLabelOfNext) {
           const items: string[] = [];
           for (let j = i + 1; j < els.length; j++) {
             const e2 = els[j]!;
@@ -143,21 +164,29 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
         continue;
       }
       if (el.type === 'dropdown' || el.type === 'laterality') {
-        texts.push({ text: el.label, para: el.prov.paragraph, kind: 'label' });
-        if (el.type === 'dropdown' && isYesNo(el.options)) run.push({ label: clean(el.label), para: el.prov.paragraph });
+        const label = pol.stripped.get(i) ?? el.label;
+        texts.push({ text: label, para: el.prov.paragraph, kind: 'label' });
+        if (el.type === 'dropdown' && isYesNo(el.options)) run.push({ label: clean(label), para: el.prov.paragraph });
         const key = JSON.stringify(el.options);
         const advice = el.options.filter((o) => adviceAfterYes(o) !== null);
         if (advice.length > 0) {
           adviceSets.add(key);
           if (advice.some((o) => /^yes\./i.test(o.trim()))) adviceYesPeriod.add(key);
-          add({ type: 'advice_in_option', severity: 'warning', file, paragraph: el.prov.paragraph, source: cut(`${clean(el.label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(advice.join(' ')), proposed: { options: advice.map((o) => ({ label: o.match(/^yes/i)![0], guidance: adviceAfterYes(o)! })), note: 'Guidance should be a separate, owner-approved callout and never an option label (PTH-13).' }, issues: ['This option label carries advice. Advice must be separate from the answer; the owner decides what to do with the text after "Yes".'] });
+          add({ type: 'advice_in_option', severity: 'warning', file, paragraph: el.prov.paragraph, source: cut(`${clean(label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(advice.join(' ')), proposed: { options: advice.map((o) => ({ label: o.match(/^yes/i)![0], guidance: adviceAfterYes(o)! })), note: 'Guidance should be a separate, owner-approved callout and never an option label (PTH-13).' }, issues: ['This option label carries advice. Advice must be separate from the answer; the owner decides what to do with the text after "Yes".'] });
         }
-        // A declared meaning of Yes (ZIP-10): if Yes is declared NORMAL but the Yes option gives advice, the label contradicts the declaration.
-        if (el.type === 'dropdown' && advice.length > 0) {
-          const decl = (opts.polarity?.(file) ?? []).find((x) => questionKey(x.question) === questionKey(el.label));
-          if (decl?.yes === 'normal') {
-            const said = advice.map((o) => adviceAfterYes(o)!).join(' | ');
-            add({ type: 'polarity_conflict', severity: 'blocker', file, paragraph: el.prov.paragraph, source: cut(`${clean(el.label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(`${el.label} ${advice.join(' ')}`), proposed: { question: clean(el.label), declared: 'Yes means normal', yesOptionSays: said, note: 'Advice belongs on the abnormal answer, not on the normal one. Correct the document, or correct the declaration if it is the declaration that is wrong, then upload again.' }, issues: [`The question "${cut(clean(el.label), 120)}" is declared as meaning that Yes is NORMAL${decl.note ? ` (${decl.note})` : ''}, but its Yes option gives advice ("${cut(said, 120)}"). A normal answer should not carry advice; advice belongs on the abnormal answer. This blocks release until the document is corrected.`] });
+        // What Yes means (ZIP-10): from the polarity line beside the question, or the manifest. A normal Yes must not carry advice.
+        const pf = fieldAt.get(i);
+        if (pf) {
+          const said = advice.map((o) => adviceAfterYes(o)!).join(' | ');
+          const q = cut(clean(label), 120);
+          const sourceText = pf.line && pf.line.polarity !== 'unstated' ? `in its polarity line ("${cut(pf.line.text, 120)}")` : `in the manifest${pf.manifest?.note ? ` (${pf.manifest.note})` : ''}`;
+          if (pf.disagree) {
+            add({ type: 'polarity_conflict', severity: 'blocker', file, paragraph: el.prov.paragraph, source: cut(`${clean(label)}: ${pf.line!.text} / manifest: Yes means ${pf.manifest!.yes}`), numbers: [], proposed: { question: clean(label), line: pf.line!.text, manifest: pf.manifest!.yes, note: 'The document and the manifest must say the same. Correct whichever is wrong, then upload again.' }, issues: [`The question "${q}" says in its polarity line that Yes means ${pf.line!.polarity}, but the manifest declares that Yes means ${pf.manifest!.yes}. They must agree. This blocks release until they do.`] });
+          } else if (pf.effective === 'normal' && advice.length > 0) {
+            add({ type: 'polarity_conflict', severity: 'blocker', file, paragraph: el.prov.paragraph, source: cut(`${clean(label)}: ${advice.map(clean).join(' | ')}`), numbers: numbersIn(`${label} ${advice.join(' ')}`), proposed: { question: clean(label), declared: 'Yes means normal', yesOptionSays: said, note: 'Advice belongs on the abnormal answer, not on the normal one. Correct the document, or correct the polarity line if that is what is wrong, then upload again.' }, issues: [`The question "${q}" is declared as meaning that Yes is NORMAL ${sourceText}, but its Yes option gives advice ("${cut(said, 120)}"). A normal answer should not carry advice; advice belongs on the abnormal answer. This blocks release until the document is corrected.`] });
+          }
+          if (pf.line && pf.line.polarity === 'unstated' && !pf.manifest) {
+            add({ type: 'polarity_conflict', severity: 'warning', file, paragraph: el.prov.paragraph, source: cut(`${clean(label)}: ${pf.line.text}`), numbers: [], proposed: { question: clean(label), line: pf.line.text, note: 'Start the line with "Yes means normal:" or "Yes means abnormal:" so the form can show Normal or Abnormal.' }, issues: [`The polarity line for "${q}" says what Yes means but not whether it is normal or abnormal, so the form cannot show Normal or Abnormal. Start the line with "Yes means normal:" or "Yes means abnormal:".`] });
           }
         }
         const scored = el.options.filter((o) => SCORE_OPT.test(o));
@@ -166,7 +195,7 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
         const totals = el.options.filter((o) => /^\s*\d{1,3}\s*\/\s*\d{1,3}\s*$/.test(o));
         if (scored.length > 0 || (leading.length >= 3 && new Set(leading.map((o) => /^\s*(\d{1,2})/.exec(o)![1])).size === leading.length) || totals.length >= 3) {
           const pts = scored.length > 0 ? scored : leading.length >= 3 ? leading : totals;
-          add({ type: 'scoring', severity: 'information', file, paragraph: el.prov.paragraph, source: cut(`${clean(el.label)}: ${pts.slice(0, 8).map(clean).join(' | ')}`), numbers: numbersIn(pts.join(' ')), proposed: { question: clean(el.label), points: el.options.map((o) => ({ option: clean(o), points: /^\s*(\d{1,3})/.exec(o)?.[1] ?? /(-?\d+)\s*$/.exec(clean(o))?.[1] ?? null })), kind: totals.length >= 3 ? 'total' : 'component', note: 'The owner defines the components, the total, the maximum and the thresholds.' }, issues: [] });
+          add({ type: 'scoring', severity: 'information', file, paragraph: el.prov.paragraph, source: cut(`${clean(label)}: ${pts.slice(0, 8).map(clean).join(' | ')}`), numbers: numbersIn(pts.join(' ')), proposed: { question: clean(label), points: el.options.map((o) => ({ option: clean(o), points: /^\s*(\d{1,3})/.exec(o)?.[1] ?? /(-?\d+)\s*$/.exec(clean(o))?.[1] ?? null })), kind: totals.length >= 3 ? 'total' : 'component', note: 'The owner defines the components, the total, the maximum and the thresholds.' }, issues: [] });
         }
         for (const o of el.options) texts.push({ text: o, para: el.prov.paragraph, kind: 'label' });
         continue;
@@ -174,6 +203,10 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
       if (el.type === 'text_field') { texts.push({ text: el.label, para: el.prov.paragraph, kind: 'label' }); continue; }
     }
     flushRun();
+    for (const o of pol.orphans) {
+      const el = els[o.at]!;
+      add({ type: 'polarity_conflict', severity: 'warning', file, paragraph: el.type === 'paragraph' ? el.prov.paragraph : 0, source: cut(o.text), numbers: [], proposed: { line: o.text, note: 'Put the polarity line directly after the Yes/No question it describes.' }, issues: ['This polarity line is not beside any Yes/No question, so it describes nothing. Put it directly after the question it describes.'] });
+    }
 
     for (const t of texts) {
       const text = clean(t.text); if (text.length < 4) continue;
@@ -208,5 +241,5 @@ export function findCandidates(docs: readonly CandidateDoc[], opts: CandidateOpt
   const counts = Object.fromEntries(CANDIDATE_TYPES.map((t) => [t, 0])) as Record<CandidateType, number>;
   for (const c of out) counts[c.type]++;
   out.sort((a, b) => (a.severity === b.severity ? a.file.localeCompare(b.file) || a.paragraph - b.paragraph : a.severity === 'blocker' ? -1 : b.severity === 'blocker' ? 1 : a.severity === 'warning' ? -1 : 1));
-  return { candidates: out, counts, blockers: out.filter((c) => c.severity === 'blocker').length, warnings: out.filter((c) => c.severity === 'warning').length, adviceOptionSets: { total: adviceSets.size, yesPeriod: adviceYesPeriod.size }, truncated };
+  return { candidates: out, counts, blockers: out.filter((c) => c.severity === 'blocker').length, warnings: out.filter((c) => c.severity === 'warning').length, adviceOptionSets: { total: adviceSets.size, yesPeriod: adviceYesPeriod.size }, truncated, polarity: polarityTotals };
 }
