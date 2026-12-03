@@ -76,7 +76,7 @@ const golden = () => [
   { id: 'middle', label: 'Middle', answers: { c1: 'o2', c2: 'o3', c3: 'o1' }, expectedTotal: 3, expectedBand: 'mid' },
   { id: 'highest', label: 'Top', answers: { c1: 'o1', c2: 'o1', c3: 'o1' }, expectedTotal: 6, expectedBand: 'high' },
 ];
-const complete = async (extra: Record<string, unknown> = {}) => { const d = (await api(owner, 'GET', `/v0/rules/${ruleId}`)).json['latest'].definition; return api(owner, 'POST', `/v0/rules/${ruleId}/versions`, { definition: { ...d, bands }, golden: golden(), note: 'bands and cases', ...extra }); };
+const complete = async (extra: Record<string, unknown> = {}) => { const d = (await api(owner, 'GET', `/v0/rules/${ruleId}`)).json['latest'].definition; d.components[0].label = 'Alpha response'; return api(owner, 'POST', `/v0/rules/${ruleId}/versions`, { definition: { ...d, bands }, golden: golden(), note: 'bands and cases', ...extra }); };
 
 describe('who may use the rule routes', () => {
   beforeAll(async () => { owner = await login(OWNER); author = await login(AUTHOR); reviewer = await login(REVIEWER); clinician = await login(CLINICIAN); });
@@ -150,6 +150,8 @@ describe('saving versions', () => {
     const reworded = JSON.parse(JSON.stringify(d)); reworded.components[0].options[0].label = 'Something else';
     const a = await api(owner, 'POST', `/v0/rules/${ruleId}/versions`, { definition: reworded, golden: [] });
     expect(a.status).toBe(400); expect(a.json['message']).toMatch(/come from the document/);
+    const renamed = JSON.parse(JSON.stringify(d)); renamed.components[0].label = 'A clearer name';
+    expect((await api(owner, 'POST', `/v0/rules/${ruleId}/versions`, { definition: { ...renamed, bands }, golden: golden() })).status).toBe(201); // a question may be renamed
     const removed = JSON.parse(JSON.stringify(d)); removed.components.pop();
     expect((await api(owner, 'POST', `/v0/rules/${ruleId}/versions`, { definition: removed, golden: [] })).status).toBe(400);
     const moved = JSON.parse(JSON.stringify(d)); moved.source = { importId: 'other', candidateIds: [] };

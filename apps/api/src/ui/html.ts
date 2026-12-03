@@ -15,7 +15,7 @@ export interface LayoutOptions {
   readonly banner: string | null;
   readonly body: string;
   /** Present when someone is signed in: shows who, and a sign-out button. */
-  readonly user?: { readonly label: string; readonly csrf: string };
+  readonly user?: { readonly label: string; readonly csrf: string; readonly rules?: boolean };
   readonly flash?: Flash;
 }
 
@@ -24,7 +24,7 @@ export function layout(o: LayoutOptions): string {
     ? `<div class="flash ${o.flash.kind}" role="${o.flash.kind === 'error' ? 'alert' : 'status'}"><strong>${esc(o.flash.label ?? (o.flash.kind === 'error' ? 'Not saved.' : 'Saved.'))}</strong> ${esc(o.flash.text)}</div>`
     : '';
   const nav = o.user
-    ? `<nav aria-label="Main"><a href="/ui/imports">Imports</a>
+    ? `<nav aria-label="Main"><a href="/ui/imports">Imports</a>${o.user.rules ? '<a href="/ui/rules">Rules</a>' : ''}
         <span class="who">Signed in as ${esc(o.user.label)}</span>
         <form method="post" action="/ui/signout" class="inline"><input type="hidden" name="_csrf" value="${esc(o.user.csrf)}"><button type="submit" class="link">Sign out</button></form></nav>`
     : '';

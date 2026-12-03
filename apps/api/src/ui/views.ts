@@ -4,11 +4,11 @@ import { baseName, disp, esc, fmtTime, folderOf, layout, type Flash } from './ht
 import { userLabel } from './users.js';
 
 /** A data table gets its own focusable scrolling region, so the page never scrolls sideways at large text sizes (WCAG reflow). */
-const wrap = (label: string, table: string) => `<div class="tablewrap" role="region" aria-label="${esc(label)}" tabindex="0">${table}</div>`;
+export const wrap = (label: string, table: string) => `<div class="tablewrap" role="region" aria-label="${esc(label)}" tabindex="0">${table}</div>`;
 
-export interface PageUser { readonly label: string; readonly csrf: string; readonly canDecide: boolean; readonly canOwner: boolean; readonly canUpload: boolean }
-const shell = (banner: string | null, user: PageUser | undefined, title: string, body: string, flash?: Flash) =>
-  layout({ title, banner, body, ...(user ? { user: { label: user.label, csrf: user.csrf } } : {}), ...(flash ? { flash } : {}) });
+export interface PageUser { readonly label: string; readonly csrf: string; readonly canDecide: boolean; readonly canOwner: boolean; readonly canUpload: boolean; /** May read rules (and so sees the Rules link). */ readonly canRules: boolean; readonly canEditRules: boolean }
+export const shell = (banner: string | null, user: PageUser | undefined, title: string, body: string, flash?: Flash) =>
+  layout({ title, banner, body, ...(user ? { user: { label: user.label, csrf: user.csrf, rules: user.canRules } } : {}), ...(flash ? { flash } : {}) });
 
 export function signInPage(banner: string | null, roles: readonly { key: string; label: string }[], error?: string): string {
   const body = `<h1>Sign in (test)</h1>

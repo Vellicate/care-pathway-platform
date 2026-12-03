@@ -399,15 +399,25 @@ const noteOf = (v: unknown, max = 500): string => {
   return v.trim();
 };
 
+/** The scored questions of an import that the clinical owner reviewed as needing a rule: what a rule can be started from. */
+export function eligibleScoreGroups(job: ImportJob, decisions: readonly ImportDecision[]): { id: string; question: string; options: string[]; population: string }[] {
+  const reviewed = new Map(progress(job.report, decisions).current.filter((x) => x.kind === 'candidate').map((x) => [x.subject, x]));
+  return groupCandidates(job.report.analysis?.candidates).flatMap((g) => {
+    const pts = g.proposed['points']; const rv = reviewed.get(g.id);
+    if (g.type !== 'scoring' || !Array.isArray(pts) || g.proposed['kind'] === 'total' || rv?.choice['outcome'] !== 'rule') return [];
+    return [{ id: g.id, question: String(g.proposed['question'] ?? g.source), options: (pts as { option: unknown }[]).map((p) => String(p.option)), population: String(rv.choice['population'] ?? '') }];
+  });
+}
+
 /** What a person sees of a rule in lists. */
 export function ruleSummary(rec: RuleRecord) {
   const st = describeRule(rec);
   return { id: rec.id, name: rec.name, createdBy: rec.createdBy, state: st.state, latestVersion: st.latest.version, approvedVersion: st.approved?.version ?? null, updatedAt: st.latest.createdAt };
 }
 
-/** The components and options come from the owner's document: only points, bands, the population and the golden cases may change. */
+/** The questions and their answers come from the owner's document: only points, which entries are not answers, the names of the questions, bands, the population and the golden cases may change. */
 const sameStructure = (a: ScoreDefinition, b: ScoreDefinition): boolean =>
-  a.components.length === b.components.length && a.components.every((c, i) => { const d = b.components[i]!; return c.id === d.id && c.label === d.label && c.options.length === d.options.length && c.options.every((o, j) => o.id === d.options[j]!.id && o.label === d.options[j]!.label); })
+  a.components.length === b.components.length && a.components.every((c, i) => { const d = b.components[i]!; return c.id === d.id && c.options.length === d.options.length && c.options.every((o, j) => o.id === d.options[j]!.id && o.label === d.options[j]!.label); })
   && JSON.stringify(a.source ?? null) === JSON.stringify(b.source ?? null);
 
 const toPoints = (v: unknown): number | null => (typeof v === 'string' && /^-?\d{1,3}$/.test(v) ? Number(v) : typeof v === 'number' && Number.isInteger(v) ? v : null);

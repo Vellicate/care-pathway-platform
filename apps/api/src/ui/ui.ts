@@ -5,13 +5,15 @@ import { DecisionError, progress, type ImportDecision, type ImportJob, type Prog
 import { decide, type Action } from '@care-pathway/policy';
 import { SessionError } from '@care-pathway/sessions';
 import { HttpError } from '../http.js';
-import { authenticateToken, authorize, makeCtx, performTestLogin, recordImportDecision, storeUpload, withImportLock, type Authed, type Ctx } from '../routes.js';
+import { authenticateToken, authorize, createRule, eligibleScoreGroups, makeCtx, performTestLogin, recordImportDecision, ruleStatus, saveRuleVersion, storeUpload, withImportLock, type Authed, type Ctx } from '../routes.js';
+import { RuleError, describeRule, type ScoreDefinition } from '@care-pathway/rules';
 import type { ApiServices } from '../services.js';
 import { APP_CSS } from './css.js';
 import { esc, type Flash } from './html.js';
 import { UI_TENANT, UI_USERS, userLabel } from './users.js';
 import { CANDIDATE_TYPES, POPULATIONS, TRIAGE_TYPES, type CandidateType } from '@care-pathway/zip-intake';
 import { MultipartError, boundaryOf, parseMultipart, uploadNameFrom } from './multipart.js';
+import { newRulePage, rulePage, rulesListPage, type RuleSource } from './rules-views.js';
 import { candidatesPage, historyPage, importPage, importsPage, messagePage, signInPage, type CandidatesView, type PageUser } from './views.js';
 
 /**
@@ -101,7 +103,7 @@ async function session(r: R): Promise<Session | null> {
   if (!a) return null;
   const can = (action: Action) => decide(a!.subject, action, { type: 'import', tenantId: a!.claims.tenantId }, { now: new Date().toISOString(), dataMode: r.config.dataMode }, ctx.policy).effect === 'allow';
   const csrf = csrfFor(r.services.testLoginSecret ?? '', a.claims.sessionId);
-  return { a, ctx, csrf, user: { label: userLabel(a.claims.userId), csrf, canDecide: can('import.decide'), canOwner: can('import.decide.owner'), canUpload: can('package.upload') } };
+  return { a, ctx, csrf, user: { label: userLabel(a.claims.userId), csrf, canDecide: can('import.decide'), canOwner: can('import.decide.owner'), canUpload: can('package.upload'), canRules: can('rule.read'), canEditRules: can('rule.edit') } };
 }
 
 const deny = (r: R, s: Session | null, status: number, title: string, text: string) => send(r, status, messagePage(r.config.banner, s?.user, title, text));
@@ -249,12 +251,14 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
       return redirect(r, '/ui/signin');
     }
 
+    if (path === '/ui/rules' || path.startsWith('/ui/rules/')) return await handleRulesUi(r, s, path, method, url); // awaited, so its errors reach the handler below
+
     const resource = { type: 'import', tenantId: s.a.claims.tenantId };
     if (path === '/ui/imports') {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
       const d = await authorize(s.ctx, s.a, 'import.read', resource);
       if (!d.allowed) return deny(r, s, 403, 'Not allowed', d.reasons.join(' '));
-      return listPage(r, s);
+      return await listPage(r, s);
     }
 
     if (path === '/ui/imports/upload') {
@@ -273,15 +277,15 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
           const files = parts.filter((x) => x.name === 'file');
           if (files.length !== 1 || files[0]!.filename === undefined || parts.some((x) => x.name !== '_csrf' && x.name !== 'file')) throw new MultipartError('MALFORMED', 'unexpected form fields');
           const file = files[0]!;
-          if (file.filename === '' || file.data.length === 0) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'Choose a ZIP file first.' }, 400);
+          if (file.filename === '' || file.data.length === 0) return await listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'Choose a ZIP file first.' }, 400);
           const out = await storeUpload(s.ctx, s.a, file.data, uploadNameFrom(file.filename));
           return redirect(r, `/ui/imports/${out.job.id}?uploaded=${out.existing ? 'same' : 'new'}`);
         });
       } catch (e) {
-        if (e instanceof MultipartError) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'The upload could not be read. Use the "Add a ZIP" form and choose a .zip file.' }, 400);
-        if (e instanceof HttpError && e.status === 429) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'Another ZIP is being checked at the moment. Wait a minute and try again.' }, 429);
-        if (e instanceof HttpError && e.status === 503) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'The check could not be completed safely (it took too long or stopped). Nothing was stored. Try again.' }, 503);
-        if (e instanceof HttpError && e.status === 413) return listPage(r, s, { kind: 'error', label: 'Not stored.', text: `That file is larger than the ${mb} MB this environment accepts.` }, 413);
+        if (e instanceof MultipartError) return await listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'The upload could not be read. Use the "Add a ZIP" form and choose a .zip file.' }, 400);
+        if (e instanceof HttpError && e.status === 429) return await listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'Another ZIP is being checked at the moment. Wait a minute and try again.' }, 429);
+        if (e instanceof HttpError && e.status === 503) return await listPage(r, s, { kind: 'error', label: 'Not stored.', text: 'The check could not be completed safely (it took too long or stopped). Nothing was stored. Try again.' }, 503);
+        if (e instanceof HttpError && e.status === 413) return await listPage(r, s, { kind: 'error', label: 'Not stored.', text: `That file is larger than the ${mb} MB this environment accepts.` }, 413);
         throw e;
       }
     }
@@ -336,5 +340,128 @@ export async function handleUi(req: IncomingMessage, res: ServerResponse, config
       return send(r, status, messagePage(config.banner, undefined, status === 404 ? 'Not found' : 'Something went wrong', status === 404 ? 'There is nothing at this address.' : `The request could not be completed (${esc(e.code)}).`));
     }
     throw e;
+  }
+}
+
+
+// ---------------------------------------------------------------- rules
+
+const whole = (v: string | null, what: string): number => { const t = (v ?? '').trim(); if (!/^-?\d{1,4}$/.test(t)) throw new RuleError('INVALID', `${what} must be a whole number.`); return Number(t); };
+
+/** The new definition: the document's questions and options unchanged, with the points, bands and population from the form. */
+function definitionFromForm(form: URLSearchParams, current: ScoreDefinition): unknown {
+  const components = current.components.map((c, i) => {
+    const label = (form.get(`c_${i}_label`) ?? c.label).trim();
+    if (!label) throw new RuleError('INVALID', `Give question ${i + 1} a name.`);
+    return { id: c.id, label, options: c.options.map((o, j) => {
+      if (form.get(`x_${i}_${j}`) === 'on') return { id: o.id, label: o.label, points: null, excluded: true }; // a prompt, not an answer
+      const raw = (form.get(`p_${i}_${j}`) ?? '').trim();
+      if (raw !== '' && !/^-?\d{1,3}$/.test(raw)) throw new RuleError('INVALID', `The points for "${o.label.slice(0, 60)}" must be a whole number, or left empty.`);
+      return { id: o.id, label: o.label, points: raw === '' ? null : Number(raw) };
+    }) };
+  });
+  const bands: { id: string; from: number; to: number; label: string }[] = [];
+  for (let i = 1; i <= 6; i++) {
+    const label = (form.get(`b${i}_label`) ?? '').trim(); const from = (form.get(`b${i}_from`) ?? '').trim(); const to = (form.get(`b${i}_to`) ?? '').trim();
+    if (!label && !from && !to) continue;
+    if (!label || from === '' || to === '') throw new RuleError('INVALID', `Band row ${i} is only partly filled in. Give it a name, a from and a to, or leave the whole row empty.`);
+    bands.push({ id: `b${i}`, label, from: whole(from, `The "from" of band ${i}`), to: whole(to, `The "to" of band ${i}`) });
+  }
+  return { kind: 'score', name: current.name, population: form.get('population') ?? current.population, components, bands, ...(current.source ? { source: current.source } : {}) };
+}
+
+function goldenFromForm(form: URLSearchParams, def: ScoreDefinition, existing: readonly { id: string }[]): unknown {
+  const label = (form.get('label') ?? '').trim();
+  if (!label) throw new RuleError('INVALID', 'Give the case a short name.');
+  const answers: Record<string, string> = {};
+  def.components.forEach((c, i) => { const v = form.get(`a_${i}`) ?? ''; if (!v) throw new RuleError('INVALID', `Choose an answer for "${c.label.slice(0, 60)}".`); answers[c.id] = v; });
+  const expectedTotal = whole(form.get('expectedTotal'), 'The total you expect');
+  let n = existing.length + 1; while (existing.some((g) => g.id === `g${n}`)) n++;
+  return { id: `g${n}`, label, answers, expectedTotal, expectedBand: (form.get('expectedBand') ?? '') || null };
+}
+
+async function ruleSources(r: R, s: Session): Promise<RuleSource[]> {
+  const store = r.services.imports!.store; const tenantId = s.a.claims.tenantId; const out: RuleSource[] = [];
+  for (const job of await store.list(tenantId, 50)) {
+    if (job.status !== 'accepted') continue;
+    const groups = eligibleScoreGroups(job, await store.decisions(tenantId, job.id));
+    if (groups.length > 0) out.push({ jobId: job.id, jobName: job.uploadName || 'Import', groups });
+  }
+  return out;
+}
+
+async function handleRulesUi(r: R, s: Session, path: string, method: string, url: URL): Promise<void> {
+  const rules = r.services.rules;
+  if (!rules) throw new HttpError(404, 'not_found');
+  const tenantId = s.a.claims.tenantId; const res = { type: 'rule', tenantId };
+  const read = await authorize(s.ctx, s.a, 'rule.read', res);
+  if (!read.allowed) return deny(r, s, 403, 'Not allowed', read.reasons.join(' '));
+  const refused = () => deny(r, s, 403, 'Request refused', 'This request could not be checked, so it was refused. Go back, reload the page and try again.');
+
+  if (path === '/ui/rules') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
+    return send(r, 200, rulesListPage(r.config.banner, s.user, await rules.list(tenantId, 100)));
+  }
+
+  if (path === '/ui/rules/new') {
+    const d = await authorize(s.ctx, s.a, 'rule.edit', res);
+    if (!d.allowed) return deny(r, s, 403, 'Not allowed', d.reasons.join(' '));
+    const show = async (importId: string | null, values?: URLSearchParams, flash?: Flash, status = 200) => {
+      const sources = await ruleSources(r, s);
+      send(r, status, newRulePage(r.config.banner, s.user, sources, importId ? (sources.find((x) => x.jobId === importId) ?? null) : null, values, flash));
+    };
+    if (method === 'GET') return show(url.searchParams.get('import'));
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+    if (!sameSite(r.req)) return refused();
+    const form = await readForm(r.req);
+    if (!same(form.get('_csrf') ?? '', s.csrf)) return refused();
+    const problem = (text: string) => show(form.get('import'), form, { kind: 'error', label: 'Not started.', text }, 400);
+    const name = (form.get('name') ?? '').trim();
+    if (!name) return problem('Give the rule a name.');
+    if (!(form.get('population') ?? '')) return problem('Choose a population.');
+    if (form.getAll('candidate').length === 0) return problem('Tick at least one question for the score.');
+    try {
+      const out = await createRule(s.ctx, s.a, { name, population: form.get('population'), importId: form.get('import'), candidateIds: form.getAll('candidate') });
+      if ('denied' in out) return deny(r, s, 403, 'Not allowed', out.denied.reasons.join(' '));
+      return redirect(r, `/ui/rules/${out.rule.id}?created=1`);
+    } catch (e) {
+      if (!(e instanceof RuleError)) throw e;
+      return show(form.get('import'), form, { kind: 'error', label: 'Not started.', text: e.message }, ruleStatus(e));
+    }
+  }
+
+  const m = /^\/ui\/rules\/([^/]+)(?:\/(save|golden|remove))?$/.exec(path);
+  if (!m || !UUID.test(m[1]!)) throw new HttpError(404, 'not_found');
+  const id = m[1]!;
+  const rec = await rules.get(tenantId, id);
+  if (!rec) throw new HttpError(404, 'not_found');
+
+  if (!m[2]) {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
+    const saved = url.searchParams.get('saved');
+    const flash: Flash | undefined = url.searchParams.get('created') === '1' ? { kind: 'ok', label: 'Started.', text: 'The rule is a draft. Set the points, add the bands and the golden cases, and the list of what is left will shrink.' }
+      : saved && /^\d{1,4}$/.test(saved) ? { kind: 'ok', text: `Saved as version ${saved}.` } : undefined;
+    return send(r, 200, rulePage(r.config.banner, s.user, rec, undefined, flash));
+  }
+  if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+  if (!sameSite(r.req)) return refused();
+  const form = await readForm(r.req);
+  if (!same(form.get('_csrf') ?? '', s.csrf)) return refused();
+  const latest = describeRule(rec).latest;
+  try {
+    let definition: unknown = latest.definition; let golden: unknown = latest.golden; let note = 'Golden case added';
+    if (m[2] === 'save') { definition = definitionFromForm(form, latest.definition); note = (form.get('note') ?? '').trim(); }
+    else if (m[2] === 'golden') golden = [...latest.golden, goldenFromForm(form, latest.definition, latest.golden)];
+    else {
+      const cid = form.get('case') ?? '';
+      if (!latest.golden.some((g) => g.id === cid)) throw new RuleError('INVALID', 'That case is not in this rule.');
+      golden = latest.golden.filter((g) => g.id !== cid); note = 'Golden case removed';
+    }
+    const out = await saveRuleVersion(s.ctx, s.a, id, { definition, golden, note });
+    if ('denied' in out) return deny(r, s, 403, 'Not allowed', out.denied.reasons.join(' '));
+    return redirect(r, `/ui/rules/${id}?saved=${out.version}#${m[2] === 'save' ? 'score' : 'golden'}`);
+  } catch (e) {
+    if (!(e instanceof RuleError)) throw e;
+    return send(r, ruleStatus(e), rulePage(r.config.banner, s.user, rec, form, { kind: 'error', label: 'Not saved.', text: e.message }));
   }
 }

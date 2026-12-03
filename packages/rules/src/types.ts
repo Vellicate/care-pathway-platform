@@ -7,8 +7,12 @@
 export const POPULATIONS = ['adult', 'child', 'pregnancy', 'mixed', 'not_applicable'] as const;
 export type Population = (typeof POPULATIONS)[number];
 
-/** Points may be null in a draft (the importer could not read them); a version with a null is never ready. */
-export interface ScoreOption { readonly id: string; readonly label: string; readonly points: number | null }
+/**
+ * Points may be null in a draft (the importer could not read them); a version with a null is never ready. An option the owner marks
+ * "not an answer" (a prompt such as the first entry of a list, like "EYES") is kept so the rule stays traceable to the document, but it
+ * can never be chosen and never counts.
+ */
+export interface ScoreOption { readonly id: string; readonly label: string; readonly points: number | null; readonly excluded?: true }
 export interface ScoreComponent { readonly id: string; readonly label: string; readonly options: readonly ScoreOption[] }
 export interface ScoreBand { readonly id: string; readonly from: number; readonly to: number; readonly label: string }
 export interface ScoreDefinition {

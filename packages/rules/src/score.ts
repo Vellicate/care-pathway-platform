@@ -34,11 +34,15 @@ export function parseDefinition(input: unknown): ScoreDefinition {
     const oseen = new Set<string>();
     const options: ScoreOption[] = c['options'].map((o, j) => {
       if (!isObj(o)) throw bad(`Option ${j + 1} of component ${i + 1} must be an object.`);
-      onlyKeys(o, ['id', 'label', 'points'], `option ${j + 1} of component ${i + 1}`);
+      onlyKeys(o, ['id', 'label', 'points', 'excluded'], `option ${j + 1} of component ${i + 1}`);
       const oid = id(o['id'], `Option ${j + 1} of component ${i + 1} "id"`);
       if (oseen.has(oid)) throw bad(`Two options of component ${i + 1} have the id "${oid}".`);
       oseen.add(oid);
-      return { id: oid, label: text(o['label'], `Option ${j + 1} of component ${i + 1} "label"`, 1, 200), points: o['points'] === null ? null : int(o['points'], `Points for option ${j + 1} of component ${i + 1}`, -50, 50) };
+      if (o['excluded'] !== undefined && typeof o['excluded'] !== 'boolean') throw bad(`"excluded" of option ${j + 1} of component ${i + 1} must be true or false.`);
+      const excluded = o['excluded'] === true;
+      if (excluded && o['points'] !== null) throw bad(`Option ${j + 1} of component ${i + 1} is marked "not an answer", so it cannot have points.`);
+      const label = text(o['label'], `Option ${j + 1} of component ${i + 1} "label"`, 1, 200);
+      return excluded ? { id: oid, label, points: null, excluded: true as const } : { id: oid, label, points: o['points'] === null ? null : int(o['points'], `Points for option ${j + 1} of component ${i + 1}`, -50, 50) };
     });
     return { id: cid, label: text(c['label'], `Component ${i + 1} "label"`, 1, 200), options };
   });
@@ -69,8 +73,8 @@ export function parseDefinition(input: unknown): ScoreDefinition {
 export function totalRange(def: ScoreDefinition): { min: number; max: number } | null {
   let min = 0; let max = 0;
   for (const c of def.components) {
-    const pts = c.options.map((o) => o.points);
-    if (pts.some((p) => p === null)) return null;
+    const pts = c.options.filter((o) => !o.excluded).map((o) => o.points);
+    if (pts.length === 0 || pts.some((p) => p === null)) return null;
     min += Math.min(...(pts as number[])); max += Math.max(...(pts as number[]));
   }
   return { min, max };
@@ -79,7 +83,11 @@ export function totalRange(def: ScoreDefinition): { min: number; max: number } |
 /** What stops a definition from being ready, in plain words. Empty means complete. */
 export function definitionProblems(def: ScoreDefinition): string[] {
   const out: string[] = [];
-  for (const c of def.components) for (const o of c.options) if (o.points === null) out.push(`"${o.label}" in "${c.label}" has no points yet.`);
+  for (const c of def.components) {
+    for (const o of c.options) if (!o.excluded && o.points === null) out.push(`"${o.label}" in "${c.label}" has no points yet: give it points, or tick "Not an answer" if it is only a prompt.`);
+    const answers = c.options.filter((o) => !o.excluded).length;
+    if (answers < 2) out.push(`"${c.label}" needs at least two answers; ${answers === 0 ? 'none is left' : 'only one is left'}.`);
+  }
   const range = totalRange(def);
   if (range && def.bands.length > 0) {
     const sorted = [...def.bands].sort((a, b) => a.from - b.from);
@@ -104,6 +112,7 @@ export function evaluate(def: ScoreDefinition, answers: unknown): { total: numbe
     if (typeof chosen !== 'string') throw new RuleError('BAD_ANSWERS', `"${c.label}" has not been answered.`);
     const o = c.options.find((x) => x.id === chosen);
     if (!o) throw new RuleError('BAD_ANSWERS', `"${chosen.slice(0, 40)}" is not an option of "${c.label}".`);
+    if (o.excluded) throw new RuleError('BAD_ANSWERS', `"${o.label}" is not an answer to "${c.label}".`);
     if (o.points === null) throw new RuleError('BAD_ANSWERS', `"${o.label}" has no points, so this score cannot be worked out.`);
     total += o.points;
   }
@@ -125,7 +134,7 @@ export function parseGolden(input: unknown, def: ScoreDefinition): GoldenCase[] 
     for (const [k, v] of Object.entries(g['answers'])) {
       const c = def.components.find((x) => x.id === k);
       if (!c) throw bad(`Golden case ${i + 1} answers a component that is not in the score.`);
-      if (typeof v !== 'string' || !c.options.some((o) => o.id === v)) throw bad(`Golden case ${i + 1} chooses something that is not an option of "${c.label}".`);
+      if (typeof v !== 'string' || !c.options.some((o) => o.id === v && !o.excluded)) throw bad(`Golden case ${i + 1} chooses something that is not an option of "${c.label}".`);
       answers[k] = v;
     }
     const band = g['expectedBand'];
