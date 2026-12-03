@@ -197,6 +197,9 @@ To try it:
 
 ## 2G. The review screen
 
+**Rules need migration 0007.** After deploying a version that includes rules, run `scripts/voroa-db-setup.ps1` again (it applies the migration and rotates the application password), paste the new address into `APP_DATABASE_URL`, and redeploy. Rules are available with the stored imports (`ALLOW_PATHWAY_CONTENT_STORAGE`); without the migration the rule routes fail.
+
+
 **Reviewing candidate rules needs migration 0006.** After deploying a version that includes it, run `scripts/voroa-db-setup.ps1` again (it applies the migration and rotates the application password), paste the new address into `APP_DATABASE_URL`, and redeploy. Without it the database refuses to store a candidate review.
 
 

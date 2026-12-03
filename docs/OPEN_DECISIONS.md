@@ -47,6 +47,14 @@ D74 storing imports switched on in the test tier (N1 settled by the owner's acti
 | S11 | **The review's wording and choices.** The clinical owner chooses "needs to become a rule" (with a population: adult, child, pregnancy, mixed, not applicable) or "information only, not a rule", plus a note. For advice in an option label: "should become separate guidance the owner approves" or "leave it as it is: it is not guidance". Identical candidates are one item. The review does **not** decide whether an import is ready. Is this right? Should a second reviewer also confirm the owner's review, or only the finished rule and its tests? | Dr. Suresh | Built so it can be changed; nothing in it is ever run |
 | S12 | **Which kind of rule should be built first** in the rules editor, with its golden cases: a **score** (for example the Glasgow Coma Scale), a **criteria list or threshold** (for example CT head after a head injury), or a **dose calculator**? The local anaesthetic calculation is blocked until the unit is corrected (D76) | Dr. Suresh | This decides the next build. I would start with a score, because its answer is a single number that can be checked against known cases |
 
+## C5. Score rules (proposed and built as an API; the screen to edit them is the next increment)
+| # | Question | Owner | Note |
+|---|---|---|---|
+| S13 | **The owner's part.** Only the clinical owner creates or changes a rule. The options and questions come from the document, so the owner sets only points, bands, population and golden cases; to change an option the document is corrected and uploaded again. Is that right, or should an author be able to prepare drafts? | Dr. Suresh | Built so it can be changed |
+| S14 | **What "ready" requires.** At least 3 golden cases, including the lowest and highest possible totals and every band, and all must pass. Bands must cover the full range with no gap. Is 3 enough, or should it be higher? | Dr. Suresh | A constant in the code |
+| S15 | **Who may review.** A second reviewer, the independent safety reviewer or a specialty reviewer, never the author of that version and never the owner. Review needs a fresh step-up. Should the independent safety reviewer be required for every rule, or only for doses? | Dr. Suresh, safety officer | The policy follows DP-03 for package approval |
+| S16 | **A rule that is approved stays in use while a newer version waits for review.** Is that the behaviour you want, or should a new draft take a rule out of use until it is approved? | Dr. Suresh | The safer reading of the design is the first |
+
 ## D. Hosting and sovereignty (ADR-028), all still open except D9
 | # | Decision or input | Owner | Note |
 |---|---|---|---|

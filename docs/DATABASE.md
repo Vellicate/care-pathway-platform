@@ -29,6 +29,10 @@ PostgreSQL is the canonical database in every environment (decision D29). Target
 
 Migration 0006 adds `candidate` to the kinds `import_decision` accepts (the clinical owner's review of a candidate rule). The table stays append-only. Run `scripts/voroa-db-setup.ps1` again after deploying a version that needs it.
 
+### Rules (migration 0007)
+
+`rule`, `rule_version` and `rule_review` hold structured rules, their immutable versions and the reviews of them (see `docs/RULES.md`). Append-only and tenant-isolated like the import tables. A trigger refuses a review by the version's author and a review that does not carry the version's hash. Run `scripts/voroa-db-setup.ps1` again after deploying a version that needs it.
+
 ## How the application uses it
 
 All tenant data access goes through `withTenant(pool, { tenantId, dataMode, appRole }, fn)`. It opens a transaction, switches to the unprivileged role, and sets the tenant and data-mode context for that transaction only, so nothing leaks to the next user of a pooled connection.

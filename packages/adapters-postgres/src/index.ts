@@ -10,3 +10,4 @@ export * from './directory.js';
 export * from './seed.js';
 export * from './record-store.js';
 export * from './import-store.js';
+export * from './rule-store.js';
