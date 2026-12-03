@@ -1,6 +1,6 @@
 import { DEFAULT_POLICY_CONFIG, type Action, type Context, type Decision, type Obligation, type PolicyConfig, type Resource, type Role, type Subject } from './types.js';
 
-const PRIVILEGED_ACTIONS: ReadonlySet<Action> = new Set<Action>(['package.approve', 'package.release', 'package.withdraw', 'admin.role.grant', 'admin.configure']);
+const PRIVILEGED_ACTIONS: ReadonlySet<Action> = new Set<Action>(['package.approve', 'package.release', 'package.withdraw', 'rule.review', 'admin.role.grant', 'admin.configure']);
 const APPROVER_ROLES: readonly Role[] = ['clinical_owner', 'second_reviewer', 'independent_safety_reviewer', 'specialty_reviewer'];
 
 const has = (s: Subject, ...roles: readonly Role[]) => roles.some((r) => s.roles.includes(r));
@@ -52,6 +52,18 @@ export function decide(subject: Subject, action: Action, resource: Resource, con
       return has(subject, 'author', 'clinical_owner') ? allow() : deny('Only an author or the clinical owner may record an import decision.');
     case 'import.decide.owner':
       return has(subject, 'clinical_owner') ? allow() : deny('Only the clinical owner may decide section conflicts and duplicates.');
+
+    // Structured rules (HAZ-33): the owner builds, a second reviewer who is not the author approves, anyone who may read can try the approved calculator.
+    case 'rule.read':
+    case 'rule.evaluate':
+      return has(subject, 'author', ...APPROVER_ROLES) ? allow() : deny(action === 'rule.read' ? 'Only authors, reviewers and the clinical owner may read a rule.' : 'Only authors, reviewers and the clinical owner may use a rule calculator.');
+    case 'rule.edit':
+      return has(subject, 'clinical_owner') ? allow() : deny('Only the clinical owner may create or change a rule.');
+    case 'rule.review':
+      if (!has(subject, 'second_reviewer', 'independent_safety_reviewer', 'specialty_reviewer')) return deny('Only a second reviewer may review a rule.');
+      if (resource.uploaderId !== undefined && resource.uploaderId === subject.userId) return deny('The author of a rule version cannot review it.');
+      if (resource.clinicalOwnerId !== undefined && resource.clinicalOwnerId === subject.userId) return deny('The clinical owner cannot be their own second reviewer.');
+      return allow();
 
     case 'package.approve': {
       if (!has(subject, ...APPROVER_ROLES)) return deny('Only a reviewer or the clinical owner may approve a package.');

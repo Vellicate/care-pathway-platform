@@ -13,6 +13,7 @@ export const ACTIONS = [
   'package.upload', 'package.review', 'package.approve', 'package.release', 'package.withdraw',
   'admin.role.grant', 'admin.configure', 'audit.read', 'record.read', 'record.write', 'record.create',
   'import.read', 'import.decide', 'import.decide.owner',
+  'rule.read', 'rule.edit', 'rule.review', 'rule.evaluate',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 

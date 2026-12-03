@@ -197,6 +197,45 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     const importAfter = await ui(importPath, { headers: { cookie: ownerJar } });
     check('review: the review does not change the blocker', importAfter.text.includes('Cannot be released: 1 blocker') && importAfter.text.includes('Reviewed by the clinical owner: <strong>1 of'));
 
+    // Score rules on the built service, with the real sandbox and a real database: upload, the owner's review, a rule, a second reviewer, the calculator.
+    const userOf = (role: string) => SYNTHETIC_USERS.find((u) => u.role === role && u.tenantId === SYNTHETIC_TENANT_A)!;
+    const tokenFor = async (role: string) => String((await j('POST', '/v0/test/login', { 'x-test-login-secret': secret }, { tenantId: SYNTHETIC_TENANT_A, userId: userOf(role).id })).body?.['accessToken'] ?? '');
+    const [ownerTok, reviewerTok, authorTok] = [await tokenFor('clinical_owner'), await tokenFor('second_reviewer'), await tokenFor('author')];
+    const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
+    const scoreDoc = wordDoc(wordP(wordT('Alpha response ') + wordDd(['Select:', '2 Lots', '1 Some', '0 None'])) + wordP(wordT('Beta response ') + wordDd(['Select:', '3 Always', '2 Often', '1 Rarely', '0 Never'])) + wordP(wordT('Gamma present? ') + wordDd(['Select:', 'Yes. Score 1', 'No. Score 0'])));
+    const scoreUp = await fetch(`http://127.0.0.1:${port}/v0/imports`, { method: 'POST', headers: { ...bearer(authorTok), 'content-type': 'application/zip', 'x-upload-name': 'Scores.zip' }, body: makeZip([{ name: 'Wound/Score.docx', data: scoreDoc }]) as unknown as BodyInit });
+    const scoreImp = (await scoreUp.json()) as Record<string, any>;
+    const scoreId = String(scoreImp['import']?.id ?? '');
+    const scoreDetail = await j('GET', `/v0/imports/${scoreId}`, bearer(authorTok));
+    const scoring = ((scoreDetail.body?.['candidateGroups'] ?? []) as { id: string; type: string; source: string }[]).filter((g) => g.type === 'scoring');
+    check('rules: the built service finds three scored questions in a real upload', scoreUp.status === 201 && scoring.length === 3, `${scoreUp.status} ${scoring.length}`);
+    let reviewedOk = 0;
+    for (const g of scoring) if ((await j('POST', `/v0/imports/${scoreId}/decisions`, bearer(ownerTok), { kind: 'candidate', subject: g.id, choice: { outcome: 'rule', population: 'adult' } })).status === 201) reviewedOk++;
+    check('rules: the owner reviews them as needing a rule', reviewedOk === 3);
+    const ids = scoring.map((g) => g.id);
+    check('rules: an author may not start a rule', (await j('POST', '/v0/rules', bearer(authorTok), { name: 'Test score', population: 'adult', importId: scoreId, candidateIds: ids })).status === 403);
+    const made = await j('POST', '/v0/rules', bearer(ownerTok), { name: 'Test score', population: 'adult', importId: scoreId, candidateIds: ids });
+    const ruleId = String(made.body?.['rule']?.id ?? '');
+    check('rules: the owner starts a draft from them, with the points the document gave', made.status === 201 && made.body?.['status']?.state === 'draft' && made.body?.['latest']?.definition?.components?.[0]?.options?.[0]?.points === 2, `${made.status}`);
+    const def = made.body?.['latest']?.definition;
+    const bands = [{ id: 'low', from: 0, to: 2, label: 'Low' }, { id: 'mid', from: 3, to: 4, label: 'Middle' }, { id: 'high', from: 5, to: 6, label: 'High' }];
+    const golden = [
+      { id: 'lowest', label: 'Bottom', answers: { c1: 'o3', c2: 'o4', c3: 'o2' }, expectedTotal: 0, expectedBand: 'low' },
+      { id: 'middle', label: 'Middle', answers: { c1: 'o2', c2: 'o3', c3: 'o1' }, expectedTotal: 3, expectedBand: 'mid' },
+      { id: 'highest', label: 'Top', answers: { c1: 'o1', c2: 'o1', c3: 'o1' }, expectedTotal: 6, expectedBand: 'high' },
+    ];
+    const ruleSaved = await j('POST', `/v0/rules/${ruleId}/versions`, bearer(ownerTok), { definition: { ...def, bands }, golden, note: 'bands and golden cases' });
+    check('rules: with bands and golden cases that pass, the rule is ready', ruleSaved.status === 201 && ruleSaved.body?.['rule']?.state === 'ready', `${ruleSaved.status} ${JSON.stringify(ruleSaved.body?.['status']?.problems ?? '')}`);
+    check('rules: the calculator refuses a rule nobody has approved', (await j('POST', `/v0/rules/${ruleId}/evaluate`, bearer(authorTok), { answers: { c1: 'o1', c2: 'o1', c3: 'o1' } })).status === 409);
+    check('rules: a review needs a step-up first', (await j('POST', `/v0/rules/${ruleId}/review`, bearer(reviewerTok), { version: 2, decision: 'approve' })).status === 403);
+    await j('POST', '/v0/test/step-up', bearer(reviewerTok)); await j('POST', '/v0/test/step-up', bearer(ownerTok));
+    check('rules: the owner cannot review their own rule, even after a step-up', (await j('POST', `/v0/rules/${ruleId}/review`, bearer(ownerTok), { version: 2, decision: 'approve' })).status === 403);
+    const approved = await j('POST', `/v0/rules/${ruleId}/review`, bearer(reviewerTok), { version: 2, decision: 'approve', note: 'cases checked' });
+    check('rules: a second reviewer approves that version', approved.status === 201 && approved.body?.['rule']?.state === 'approved' && approved.body?.['rule']?.approvedVersion === 2, `${approved.status}`);
+    const calc = await j('POST', `/v0/rules/${ruleId}/evaluate`, bearer(authorTok), { answers: { c1: 'o2', c2: 'o2', c3: 'o1' } });
+    check('rules: the calculator answers from the approved version', calc.status === 200 && calc.body?.['total'] === 4 && calc.body?.['band']?.id === 'mid', `${calc.status} ${JSON.stringify(calc.body)}`);
+    check('rules: the calculator refuses an incomplete answer', (await j('POST', `/v0/rules/${ruleId}/evaluate`, bearer(authorTok), { answers: { c1: 'o1' } })).status === 400);
+
     // A declared meaning of Yes (decision D77), through the real sandbox: "CRT<2 secs" is normal, so a Yes that gives advice is a blocker.
     const polarityZip = makeZip([
       { name: 'Trauma/Primary survey.docx', data: wordDoc(wordP(wordT('CRT<2 secs ') + wordDd(['Select:', 'Yes. Needs IV fluids', 'No']))) },

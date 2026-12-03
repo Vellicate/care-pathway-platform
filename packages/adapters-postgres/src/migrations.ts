@@ -340,6 +340,81 @@ ALTER TABLE cp.import_decision DROP CONSTRAINT import_decision_kind_check;
 ALTER TABLE cp.import_decision ADD CONSTRAINT import_decision_kind_check CHECK (kind IN ('hub', 'link', 'conflict', 'duplicate', 'library', 'candidate'));
 `;
 
+const rules = `
+-- Structured rules (HAZ-33): a rule, its immutable versions, and the reviews of those versions. Append-only. A rule is data, never code.
+CREATE TABLE cp.rule (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES cp.tenant(id),
+  kind text NOT NULL CHECK (kind IN ('score')),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, created_by) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE TABLE cp.rule_version (
+  seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  version integer NOT NULL CHECK (version >= 1),
+  definition jsonb NOT NULL,
+  golden jsonb NOT NULL,
+  hash text NOT NULL CHECK (hash ~ '^[0-9a-f]{64}$'),
+  note text NOT NULL DEFAULT '' CHECK (length(note) <= 500),
+  authored_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, rule_id, version),
+  FOREIGN KEY (tenant_id, rule_id) REFERENCES cp.rule (tenant_id, id),
+  FOREIGN KEY (tenant_id, authored_by) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE TABLE cp.rule_review (
+  seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  version integer NOT NULL,
+  hash text NOT NULL CHECK (hash ~ '^[0-9a-f]{64}$'),
+  decision text NOT NULL CHECK (decision IN ('approve', 'changes_requested')),
+  note text NOT NULL DEFAULT '' CHECK (length(note) <= 500),
+  reviewed_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, rule_id, version) REFERENCES cp.rule_version (tenant_id, rule_id, version),
+  FOREIGN KEY (tenant_id, reviewed_by) REFERENCES cp.app_user (tenant_id, id)
+);
+CREATE INDEX rule_version_rule_idx ON cp.rule_version (tenant_id, rule_id, version);
+CREATE INDEX rule_review_rule_idx ON cp.rule_review (tenant_id, rule_id, seq);
+
+-- Whatever the application does, the database refuses a review by the version's author and a review that does not carry the version's hash.
+CREATE FUNCTION cp.rule_review_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v cp.rule_version;
+BEGIN
+  SELECT * INTO v FROM cp.rule_version WHERE tenant_id = NEW.tenant_id AND rule_id = NEW.rule_id AND version = NEW.version;
+  IF NOT FOUND THEN RAISE EXCEPTION 'There is no such version to review' USING ERRCODE = '23503'; END IF;
+  IF v.authored_by = NEW.reviewed_by THEN RAISE EXCEPTION 'The author of a version cannot review it' USING ERRCODE = '23514'; END IF;
+  IF v.hash <> NEW.hash THEN RAISE EXCEPTION 'A review must carry the hash of the version it reviews' USING ERRCODE = '23514'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER rule_review_guard BEFORE INSERT ON cp.rule_review FOR EACH ROW EXECUTE FUNCTION cp.rule_review_guard();
+
+CREATE TRIGGER rule_no_change BEFORE UPDATE OR DELETE ON cp.rule FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER rule_version_no_change BEFORE UPDATE OR DELETE ON cp.rule_version FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER rule_review_no_change BEFORE UPDATE OR DELETE ON cp.rule_review FOR EACH ROW EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER rule_no_truncate BEFORE TRUNCATE ON cp.rule FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER rule_version_no_truncate BEFORE TRUNCATE ON cp.rule_version FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+CREATE TRIGGER rule_review_no_truncate BEFORE TRUNCATE ON cp.rule_review FOR EACH STATEMENT EXECUTE FUNCTION cp.forbid_change();
+
+ALTER TABLE cp.rule ENABLE ROW LEVEL SECURITY;         ALTER TABLE cp.rule FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.rule_version ENABLE ROW LEVEL SECURITY; ALTER TABLE cp.rule_version FORCE ROW LEVEL SECURITY;
+ALTER TABLE cp.rule_review ENABLE ROW LEVEL SECURITY;  ALTER TABLE cp.rule_review FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cp.rule         USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.rule_version USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+CREATE POLICY tenant_isolation ON cp.rule_review  USING (tenant_id = cp.current_tenant()) WITH CHECK (tenant_id = cp.current_tenant());
+
+REVOKE ALL ON cp.rule, cp.rule_version, cp.rule_review FROM PUBLIC;
+GRANT SELECT, INSERT ON cp.rule, cp.rule_version, cp.rule_review TO care_app;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: '0001', name: 'foundation', sql: foundation },
   { version: '0002', name: 'ledger_read', sql: ledgerRead },
@@ -347,4 +422,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: '0004', name: 'patients_and_history', sql: patientsAndHistory },
   { version: '0005', name: 'imports', sql: imports },
   { version: '0006', name: 'candidate_decisions', sql: candidateDecisions },
+  { version: '0007', name: 'rules', sql: rules },
 ];

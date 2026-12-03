@@ -22,7 +22,7 @@ describe('migrations', () => {
   it('apply once and are idempotent', async () => {
     expect(await migrate(db.pool)).toEqual([]);
     const r = await db.pool.query('SELECT version FROM cp.schema_migrations ORDER BY version');
-    expect(r.rows.map((x) => x.version)).toEqual(['0001', '0002', '0003', '0004', '0005', '0006']);
+    expect(r.rows.map((x) => x.version)).toEqual(['0001', '0002', '0003', '0004', '0005', '0006', '0007']);
   });
   it('refuse to continue if an applied migration was edited', async () => {
     const edited = MIGRATIONS.map((m) => ({ ...m, sql: m.sql + '\n-- edited' }));

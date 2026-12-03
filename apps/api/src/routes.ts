@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AppConfig } from '@care-pathway/config';
 import { DECISION_KINDS, DecisionError, progress, requiredAction, validateDecision, type ImportDecision, type ImportJob, type Progress } from '@care-pathway/imports';
 import { IMPORTER_VERSION, groupCandidates } from '@care-pathway/zip-intake';
+import { RuleError, assertReviewable, describeRule, evaluateApproved, parseDefinition, parseGolden, type GoldenCase, type RuleRecord, type ScoreDefinition } from '@care-pathway/rules';
 import { RecordError, assertSyntheticLabel, deriveView, validatePayload, verifyHistory, type EventRequest } from '@care-pathway/clinical-record';
 import { DEFAULT_POLICY_CONFIG, ROLES, decide, type Action, type PolicyConfig, type Resource, type Role, type Subject } from '@care-pathway/policy';
 import { SessionError, subjectFromSession, type SessionClaims } from '@care-pathway/sessions';
@@ -178,6 +179,12 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
       return await handleImports(ctx, path, method);
     }
 
+    // ---- structured rules: score rules, golden cases, second-reviewer approval (opt-in with the stored imports)
+    if (path === '/v0/rules' || path.startsWith('/v0/rules/')) {
+      if (!services.rules || !services.imports) throw new HttpError(404, 'not_found');
+      return await handleRules(ctx, path, method);
+    }
+
     // ---- clinical record shell (synthetic data only until real sign-in and the scope matrix exist)
     if (path === '/v0/patients' || path.startsWith('/v0/patients/')) {
       if (!services.records) throw new HttpError(404, 'not_found');
@@ -187,6 +194,7 @@ export async function handleV0(req: IncomingMessage, res: ServerResponse, config
     throw new HttpError(404, 'not_found');
   } catch (e) {
     if (e instanceof DecisionError) return reply(ctx, e.code === 'UNKNOWN_SUBJECT' ? 422 : e.code === 'NOT_ACCEPTED' ? 409 : 400, { error: e.code === 'UNKNOWN_SUBJECT' ? 'unknown_subject' : e.code === 'NOT_ACCEPTED' ? 'conflict' : 'invalid_input', message: e.message });
+    if (e instanceof RuleError) return reply(ctx, ruleStatus(e), { error: e.code.toLowerCase(), message: e.message });
     if (e instanceof RecordError) return reply(ctx, e.code === 'RULE_VIOLATION' ? 409 : 400, { error: e.code === 'RULE_VIOLATION' ? 'conflict' : 'invalid_input', message: e.message });
     if (e instanceof HttpError) return reply(ctx, e.status, { error: e.code });
     process.stdout.write(JSON.stringify({ level: 'error', message: 'unexpected error in /v0 route', correlationId: correlationId ?? randomUUID(), error: e instanceof Error ? e.name : 'unknown' }) + '\n');
@@ -377,4 +385,167 @@ export async function storeUpload(ctx: Ctx, a: Authed, zip: Buffer, uploadName: 
   const job = await store.create(tenantId, { uploadedBy: a.claims.userId, uploadName, sha256: sha, sizeBytes: zip.length, status: accepted ? 'accepted' : 'refused', importerVersion: IMPORTER_VERSION, limitsProfile: intake.profile, objectStored: accepted, report: out.report });
   await audit('import.stored', job.id, { accepted: String(accepted) });
   return { existing: false, job, sandbox: out.sandbox };
+}
+
+
+// ---------------------------------------------------------------- structured rules
+
+export const ruleStatus = (e: RuleError): number => (e.code === 'INVALID' || e.code === 'BAD_ANSWERS' ? 400 : e.code === 'NOT_FOUND' ? 404 : e.code === 'NOT_ALLOWED' ? 403 : 409);
+type Denied = { denied: { reasons: readonly string[] } };
+const RULE_RES = (tenantId: string, extra: Partial<Resource> = {}): Resource => ({ type: 'rule', tenantId, ...extra });
+const noteOf = (v: unknown, max = 500): string => {
+  if (v === undefined) return '';
+  if (typeof v !== 'string' || v.length > max || /[\u0000-\u001f\u007f]/.test(v.replace(/[\r\n\t]/g, ' '))) throw new RuleError('INVALID', `The note must be text of at most ${max} characters.`);
+  return v.trim();
+};
+
+/** What a person sees of a rule in lists. */
+export function ruleSummary(rec: RuleRecord) {
+  const st = describeRule(rec);
+  return { id: rec.id, name: rec.name, createdBy: rec.createdBy, state: st.state, latestVersion: st.latest.version, approvedVersion: st.approved?.version ?? null, updatedAt: st.latest.createdAt };
+}
+
+/** The components and options come from the owner's document: only points, bands, the population and the golden cases may change. */
+const sameStructure = (a: ScoreDefinition, b: ScoreDefinition): boolean =>
+  a.components.length === b.components.length && a.components.every((c, i) => { const d = b.components[i]!; return c.id === d.id && c.label === d.label && c.options.length === d.options.length && c.options.every((o, j) => o.id === d.options[j]!.id && o.label === d.options[j]!.label); })
+  && JSON.stringify(a.source ?? null) === JSON.stringify(b.source ?? null);
+
+const toPoints = (v: unknown): number | null => (typeof v === 'string' && /^-?\d{1,3}$/.test(v) ? Number(v) : typeof v === 'number' && Number.isInteger(v) ? v : null);
+
+/**
+ * Start a score rule from candidates the clinical owner has reviewed as "needs a rule". The components and options are the
+ * candidates' own (from the document); points the importer could not read stay empty for the owner to set. No bands and no golden
+ * cases yet: it is a draft.
+ */
+export async function createRule(ctx: Ctx, a: Authed, input: { name: unknown; population: unknown; importId: unknown; candidateIds: unknown }): Promise<Denied | { rule: RuleRecord }> {
+  const tenantId = a.claims.tenantId;
+  const d = await authorize(ctx, a, 'rule.edit', RULE_RES(tenantId));
+  if (!d.allowed) return { denied: d };
+  const { store: imports } = ctx.services.imports!;
+  if (typeof input.importId !== 'string' || !UUID.test(input.importId)) throw new RuleError('INVALID', '"importId" must be the id of a stored import.');
+  if (!Array.isArray(input.candidateIds) || input.candidateIds.length < 1 || input.candidateIds.length > 12 || input.candidateIds.some((x) => typeof x !== 'string')) throw new RuleError('INVALID', '"candidateIds" must list 1 to 12 candidates.');
+  const job = await imports.get(tenantId, input.importId);
+  if (!job) throw new RuleError('NOT_FOUND', 'There is no such import.');
+  if (job.status !== 'accepted') throw new RuleError('INVALID', 'Rules can only be made from an accepted import.');
+  const groups = groupCandidates(job.report.analysis?.candidates);
+  const reviewed = new Map(progress(job.report, await imports.decisions(tenantId, job.id)).current.filter((x) => x.kind === 'candidate').map((x) => [x.subject, x]));
+  const components = (input.candidateIds as string[]).map((cid, i) => {
+    const g = groups.find((x) => x.id === cid);
+    if (!g) throw new RuleError('INVALID', 'One of the candidates is not in that import.');
+    if (reviewed.get(cid)?.choice['outcome'] !== 'rule') throw new RuleError('INVALID', 'A rule can only be started from a candidate the clinical owner has reviewed as needing a rule.');
+    const points = g.proposed['points'];
+    if (g.type !== 'scoring' || !Array.isArray(points) || g.proposed['kind'] === 'total') throw new RuleError('INVALID', 'Only a scored question with its options can become a component of a score.');
+    return { id: `c${i + 1}`, label: String(g.proposed['question'] ?? g.source), options: (points as { option: string; points: unknown }[]).map((p, j) => ({ id: `o${j + 1}`, label: String(p.option), points: toPoints(p.points) })) };
+  });
+  const definition = parseDefinition({ kind: 'score', name: input.name, population: input.population, components, bands: [], source: { importId: job.id, candidateIds: input.candidateIds } });
+  const rec = await ctx.services.rules!.create(tenantId, { name: definition.name, createdBy: a.claims.userId, definition, golden: [], note: 'Started from reviewed candidates' });
+  await ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action: 'rule.created', resourceType: 'rule', resourceId: rec.id, outcome: 'success', correlationId: ctx.correlationId, refs: { importId: job.id } });
+  return { rule: rec };
+}
+
+/** Save a new version. The structure is fixed by the document; points, bands, population and golden cases may change. */
+export async function saveRuleVersion(ctx: Ctx, a: Authed, ruleId: string, input: { definition: unknown; golden: unknown; note?: unknown }): Promise<Denied | { version: number; rule: RuleRecord }> {
+  const tenantId = a.claims.tenantId;
+  const d = await authorize(ctx, a, 'rule.edit', RULE_RES(tenantId, { id: ruleId }));
+  if (!d.allowed) return { denied: d };
+  const rec = await ctx.services.rules!.get(tenantId, ruleId);
+  if (!rec) throw new RuleError('NOT_FOUND', 'There is no such rule.');
+  const latest = describeRule(rec).latest;
+  const definition = parseDefinition(input.definition);
+  if (!sameStructure(latest.definition, definition)) throw new RuleError('INVALID', 'The components and options come from the document and cannot be changed here. Change only points, bands, population and golden cases; to change the options, correct the document and upload it again.');
+  const golden: GoldenCase[] = parseGolden(input.golden, definition);
+  const v = await ctx.services.rules!.addVersion(tenantId, { ruleId, definition, golden, note: noteOf(input.note), authoredBy: a.claims.userId });
+  await ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action: 'rule.version_saved', resourceType: 'rule', resourceId: ruleId, outcome: 'success', correlationId: ctx.correlationId, refs: { version: String(v.version) } });
+  return { version: v.version, rule: (await ctx.services.rules!.get(tenantId, ruleId))! };
+}
+
+/** A second reviewer's decision on one version. Never by the version's author; needs a fresh step-up; only a ready, newest version. */
+export async function reviewRule(ctx: Ctx, a: Authed, ruleId: string, input: { version: unknown; decision: unknown; note?: unknown }): Promise<Denied | { rule: RuleRecord }> {
+  const tenantId = a.claims.tenantId;
+  const rec = await ctx.services.rules!.get(tenantId, ruleId);
+  if (!rec) throw new RuleError('NOT_FOUND', 'There is no such rule.');
+  if (typeof input.version !== 'number' || !Number.isInteger(input.version)) throw new RuleError('INVALID', '"version" must be a whole number.');
+  const v = rec.versions.find((x) => x.version === input.version);
+  if (!v) throw new RuleError('NOT_FOUND', 'There is no such version of this rule.');
+  const d = await authorize(ctx, a, 'rule.review', RULE_RES(tenantId, { id: ruleId, uploaderId: v.authoredBy, clinicalOwnerId: rec.createdBy }));
+  if (!d.allowed) return { denied: d };
+  if (input.decision !== 'approve' && input.decision !== 'changes_requested') throw new RuleError('INVALID', '"decision" must be "approve" or "changes_requested".');
+  const note = noteOf(input.note);
+  if (input.decision === 'changes_requested' && note === '') throw new RuleError('INVALID', 'Say what needs to change.');
+  assertReviewable(rec, v.version, a.claims.userId);
+  await ctx.services.rules!.addReview(tenantId, { ruleId, version: v.version, decision: input.decision, note, reviewedBy: a.claims.userId });
+  await ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action: 'rule.reviewed', resourceType: 'rule', resourceId: ruleId, outcome: 'success', correlationId: ctx.correlationId, refs: { version: String(v.version), decision: input.decision } });
+  return { rule: (await ctx.services.rules!.get(tenantId, ruleId))! };
+}
+
+/** The test calculator: only an approved rule, and only after its golden cases pass again. */
+export async function calculateRule(ctx: Ctx, a: Authed, ruleId: string, answers: unknown) {
+  const tenantId = a.claims.tenantId;
+  const d = await authorize(ctx, a, 'rule.evaluate', RULE_RES(tenantId, { id: ruleId }));
+  if (!d.allowed) return { denied: d } as Denied;
+  const rec = await ctx.services.rules!.get(tenantId, ruleId);
+  if (!rec) throw new RuleError('NOT_FOUND', 'There is no such rule.');
+  const result = evaluateApproved(rec, answers);
+  await ctx.services.audit.append(tenantId, { actorId: a.claims.userId, action: 'rule.evaluated', resourceType: 'rule', resourceId: ruleId, outcome: 'success', correlationId: ctx.correlationId, refs: { version: String(result.version) } });
+  return { result };
+}
+
+/** Everything a page or a client needs to show one rule. */
+export function ruleDetail(rec: RuleRecord) {
+  const st = describeRule(rec);
+  return {
+    rule: ruleSummary(rec),
+    status: { state: st.state, problems: st.problems, review: st.review ? { decision: st.review.decision, note: st.review.note, reviewedBy: st.review.reviewedBy, createdAt: st.review.createdAt } : null },
+    latest: { version: st.latest.version, hash: st.latest.hash, authoredBy: st.latest.authoredBy, createdAt: st.latest.createdAt, note: st.latest.note, definition: st.latest.definition, golden: st.latest.golden, results: st.golden.map((g) => ({ id: g.case.id, pass: g.pass, actualTotal: g.actualTotal, actualBand: g.actualBand, reason: g.reason })) },
+    versions: rec.versions.map((v) => ({ version: v.version, hash: v.hash, authoredBy: v.authoredBy, createdAt: v.createdAt, note: v.note })),
+    reviews: rec.reviews.map((r) => ({ version: r.version, decision: r.decision, note: r.note, reviewedBy: r.reviewedBy, createdAt: r.createdAt })),
+  };
+}
+
+const RULE_PATH = /^\/v0\/rules\/([^/]+)(?:\/(versions|review|evaluate))?$/;
+async function handleRules(ctx: Ctx, path: string, method: string): Promise<void> {
+  const store = ctx.services.rules!;
+  const a = await authenticate(ctx);
+  const tenantId = a.claims.tenantId;
+  const deny = (d: { reasons: readonly string[] }) => reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
+
+  if (path === '/v0/rules') {
+    if (method === 'POST') {
+      const body = await readJsonObject(ctx.req);
+      const out = await createRule(ctx, a, body as never);
+      if ('denied' in out) return deny(out.denied);
+      return reply(ctx, 201, ruleDetail(out.rule));
+    }
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
+    const d = await authorize(ctx, a, 'rule.read', RULE_RES(tenantId));
+    if (!d.allowed) return deny(d);
+    return reply(ctx, 200, { rules: (await store.list(tenantId, 100)).map(ruleSummary) });
+  }
+  const m = RULE_PATH.exec(path);
+  if (!m) throw new HttpError(404, 'not_found');
+  const ruleId = m[1]!;
+  if (!UUID.test(ruleId)) throw new HttpError(400, 'bad_request');
+  if (m[2] === 'versions' || m[2] === 'review' || m[2] === 'evaluate') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+    const body = await readJsonObject(ctx.req);
+    if (m[2] === 'versions') {
+      const out = await saveRuleVersion(ctx, a, ruleId, body as never);
+      if ('denied' in out) return deny(out.denied);
+      return reply(ctx, 201, ruleDetail(out.rule));
+    }
+    if (m[2] === 'review') {
+      const out = await reviewRule(ctx, a, ruleId, body as never);
+      if ('denied' in out) return deny(out.denied);
+      return reply(ctx, 201, ruleDetail(out.rule));
+    }
+    const out = await calculateRule(ctx, a, ruleId, body['answers']);
+    if ('denied' in out) return deny(out.denied);
+    return reply(ctx, 200, { ...out.result, note: 'A test calculator for checking an approved rule. It is not a clinical decision.' });
+  }
+  if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
+  const d = await authorize(ctx, a, 'rule.read', RULE_RES(tenantId, { id: ruleId }));
+  if (!d.allowed) return deny(d);
+  const rec = await store.get(tenantId, ruleId);
+  if (!rec) throw new HttpError(404, 'not_found');
+  return reply(ctx, 200, ruleDetail(rec));
 }

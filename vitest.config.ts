@@ -15,6 +15,7 @@ export default defineConfig({
       '@care-pathway/clinical-record': p('./packages/clinical-record/src/index.ts'),
       '@care-pathway/zip-intake': p('./packages/zip-intake/src/index.ts'),
       '@care-pathway/imports': p('./packages/imports/src/index.ts'),
+      '@care-pathway/rules': p('./packages/rules/src/index.ts'),
       '@care-pathway/adapters-postgres': p('./packages/adapters-postgres/src/index.ts'),
     },
   },

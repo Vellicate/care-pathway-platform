@@ -21,6 +21,7 @@
       "@care-pathway/clinical-record": ["./packages/clinical-record/src/index.ts"],
       "@care-pathway/zip-intake": ["./packages/zip-intake/src/index.ts"],
       "@care-pathway/imports": ["./packages/imports/src/index.ts"],
+      "@care-pathway/rules": ["./packages/rules/src/index.ts"],
       "@care-pathway/adapters-postgres": ["./packages/adapters-postgres/src/index.ts"]
     }
   },

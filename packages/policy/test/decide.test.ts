@@ -23,7 +23,7 @@ describe('isolation', () => {
 });
 
 describe('deny by default: every role and every action', () => {
-  it('only allows what a rule explicitly allows (9 roles by 14 actions, no scope matrix)', () => {
+  it('only allows what a rule explicitly allows (9 roles by 18 actions, no scope matrix)', () => {
     const allowed: string[] = [];
     for (const role of ROLES) {
       for (const action of ACTIONS) {
@@ -38,6 +38,10 @@ describe('deny by default: every role and every action', () => {
       'clinical_owner:import.decide', 'clinical_owner:import.decide.owner', 'clinical_owner:import.read', 'clinical_owner:package.approve', 'clinical_owner:package.release', 'clinical_owner:package.review', 'clinical_owner:package.upload', 'clinical_owner:package.withdraw',
       'independent_safety_reviewer:import.read', 'independent_safety_reviewer:package.approve', 'independent_safety_reviewer:package.review', 'independent_safety_reviewer:package.withdraw',
       'second_reviewer:import.read', 'second_reviewer:package.review',
+      // rules: reading and the calculator for five roles, editing for the owner; no one reviews here because each subject is also the named owner
+      'author:rule.read', 'author:rule.evaluate', 'clinical_owner:rule.read', 'clinical_owner:rule.evaluate', 'clinical_owner:rule.edit',
+      'independent_safety_reviewer:rule.read', 'independent_safety_reviewer:rule.evaluate', 'second_reviewer:rule.read', 'second_reviewer:rule.evaluate',
+      'specialty_reviewer:rule.read', 'specialty_reviewer:rule.evaluate',
       'specialty_reviewer:import.read', 'specialty_reviewer:package.approve', 'specialty_reviewer:package.review',
     ].sort());
   });
@@ -129,5 +133,40 @@ describe('explanations', () => {
     expect(d.effect).toBe('deny');
     expect(d.reasons.length).toBeGreaterThan(0);
     expect(d.obligations).toContainEqual({ kind: 'audit', event: 'policy.denied' });
+  });
+});
+
+describe('structured rules', () => {
+  // The resource is a version of a rule: uploaderId is its author, clinicalOwnerId the named owner.
+  const rule: Resource = { type: 'import', tenantId: 't1', id: 'r1', uploaderId: 'u-owner', clinicalOwnerId: 'u-owner' };
+  const reviewer = as({ userId: 'u-rev', roles: ['second_reviewer'] });
+  it('lets only the clinical owner create or change a rule', () => {
+    expect(outcome(as({ roles: ['clinical_owner'] }), 'rule.edit', rule)).toBe('allow');
+    for (const r of ROLES.filter((x) => x !== 'clinical_owner')) expect(outcome(as({ roles: [r] }), 'rule.edit', rule), r).toBe('deny');
+  });
+  it('lets a second reviewer who is not the author review a rule version', () => {
+    expect(outcome(reviewer, 'rule.review', rule)).toBe('allow');
+    expect(outcome(as({ userId: 'u-safety', roles: ['independent_safety_reviewer'] }), 'rule.review', rule)).toBe('allow');
+    expect(outcome(as({ userId: 'u-spec', roles: ['specialty_reviewer'] }), 'rule.review', rule)).toBe('allow');
+  });
+  it('never lets the author review their own version, nor the clinical owner act as their own second reviewer', () => {
+    expect(decide(as({ userId: 'u-owner', roles: ['second_reviewer'] }), 'rule.review', rule, ctx).reasons.join(' ')).toMatch(/author of a rule version cannot review it/);
+    expect(outcome(as({ userId: 'u-rev', roles: ['second_reviewer'] }), 'rule.review', { ...rule, uploaderId: 'u-rev' })).toBe('deny');
+    expect(decide(as({ userId: 'u-rev', roles: ['second_reviewer', 'clinical_owner'] }), 'rule.review', { ...rule, uploaderId: 'u-someone', clinicalOwnerId: 'u-rev' }, ctx).reasons.join(' ')).toMatch(/cannot be their own second reviewer/);
+  });
+  it('does not let the owner, an author, a clinician or an administrator review', () => {
+    for (const r of ['clinical_owner', 'author', 'clinician', 'nurse', 'administrator'] as const) expect(outcome(as({ userId: 'u-x', roles: [r] }), 'rule.review', rule), r).toBe('deny');
+  });
+  it('needs strong authentication and a fresh step-up to review', () => {
+    expect(decide(as({ ...reviewer, authAssurance: 'basic' }), 'rule.review', rule, ctx).reasons.join(' ')).toMatch(/strong authentication/);
+    expect(decide(as({ ...reviewer, stepUpAt: '2026-11-23T09:00:00.000Z' }), 'rule.review', rule, ctx).reasons.join(' ')).toMatch(/fresh step-up/);
+    expect(decide(as({ ...reviewer, stepUpAt: undefined }), 'rule.review', rule, ctx).effect).toBe('deny');
+    expect(decide(as({ ...reviewer, deviceTrusted: false }), 'rule.review', rule, ctx).reasons.join(' ')).toMatch(/trusted device/);
+  });
+  it('lets authors, reviewers and the owner read a rule and try its calculator, and not clinicians', () => {
+    for (const a of ['rule.read', 'rule.evaluate'] as const) {
+      for (const r of ['author', 'clinical_owner', 'second_reviewer', 'independent_safety_reviewer', 'specialty_reviewer'] as const) expect(outcome(as({ roles: [r] }), a, rule), `${r} ${a}`).toBe('allow');
+      for (const r of ['clinician', 'nurse', 'administrator'] as const) expect(outcome(as({ roles: [r] }), a, rule), `${r} ${a}`).toBe('deny');
+    }
   });
 });
