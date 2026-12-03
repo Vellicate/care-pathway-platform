@@ -5,8 +5,8 @@ import type { IntakeReport } from '@care-pathway/zip-intake';
  * An import job is IMMUTABLE: the checked upload and its report. What people decide about it is recorded separately,
  * append-only, with who and when; the latest decision on a subject stands and earlier ones stay in the history.
  */
-export type DecisionKind = 'hub' | 'link' | 'conflict' | 'duplicate' | 'library';
-export const DECISION_KINDS: readonly DecisionKind[] = ['hub', 'link', 'conflict', 'duplicate', 'library'];
+export type DecisionKind = 'hub' | 'link' | 'conflict' | 'duplicate' | 'library' | 'candidate';
+export const DECISION_KINDS: readonly DecisionKind[] = ['hub', 'link', 'conflict', 'duplicate', 'library', 'candidate'];
 
 export interface ImportJob {
   readonly id: string;

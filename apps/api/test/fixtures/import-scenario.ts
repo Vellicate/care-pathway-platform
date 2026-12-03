@@ -16,3 +16,15 @@ export const docs: AnalysedDocument[] = [
 export const scenario = (sha: string): IntakeReport => ({ accepted: true, sha256: sha, sizeBytes: 1, counts: { entries: 13, files: 13, accepted: 13, ignored: 0 }, refusals: [], ignored: [], notes: [], files: [], documents: docs.map((d) => ({ path: d.path, sha256: 'x', contentHash: 'y', stats: {} as never, issues: [] })), analysis: analyseUpload(docs, { uploadName: 'up' }) });
 export const refusedReport = (sha: string): IntakeReport => ({ accepted: false, sha256: sha, sizeBytes: 1, counts: { entries: 1, files: 1, accepted: 0, ignored: 0 }, refusals: [{ code: 'EMAIL_FILE', message: 'an email file' }], ignored: [], notes: [], files: [] });
 
+
+const para = (text: string): CanonicalElement => ({ type: 'paragraph', text, style: '', prov });
+const dropdown = (label: string, options: string[]): CanonicalElement => ({ type: 'dropdown', label, options, defaultIndex: null, placeholderStripped: true, kind: 'form_field', prov });
+/** The same scenario with candidate rules in the text: an advice label (the same question in two documents), a dose and a number in a question. */
+export const scenarioWithCandidates = (sha: string): IntakeReport => ({
+  ...scenario(sha),
+  analysis: analyseUpload([
+    ...docs,
+    doc('Trauma/Survey.docx', [para('Drug X 500 mg IV daily for 5 days'), dropdown('Seizure?', ['Yes. Needs a scan', 'No']), dropdown('Is the gap more than 2 mm?', ['Yes', 'No'])]),
+    doc('Pneumonia/Survey.docx', [dropdown('Seizure?', ['Yes. Needs a scan', 'No'])]),
+  ], { uploadName: 'up' }),
+});

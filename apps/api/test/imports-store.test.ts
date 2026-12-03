@@ -33,7 +33,7 @@ class FakeAudit implements TenantAudit {
   async recent(t: string, limit: number) { const all = this.log(t).events(); return { events: all.slice(-limit), chainOk: verifyChain(all).ok }; }
 }
 
-import { refusedReport, scenario } from './fixtures/import-scenario.js';
+import { refusedReport, scenario, scenarioWithCandidates } from './fixtures/import-scenario.js';
 
 const runs: string[] = [];
 let failNext = false;
@@ -45,7 +45,7 @@ const intake: NonNullable<ApiServices['intake']> = {
     const s = sha(zip);
     const meta = { timedOut: false, networkIsolated: false, durationMs: 1 };
     if (failNext) { failNext = false; return { report: { ...refusedReport(s), refusals: [{ code: 'SANDBOX_FAILED', message: 'took too long' }] }, sandbox: { ...meta, timedOut: true } }; }
-    return { report: zip.toString().startsWith('REFUSE') ? refusedReport(s) : scenario(s), sandbox: meta };
+    return { report: zip.toString().startsWith('REFUSE') ? refusedReport(s) : zip.toString().startsWith('CANDS') ? scenarioWithCandidates(s) : scenario(s), sandbox: meta };
   },
 };
 
@@ -216,5 +216,48 @@ describe('recording decisions', () => {
     const text = JSON.stringify(a);
     for (const leaked of ['Trauma.zip', 'MENINGITIS', 'Annotation', 'to be written', 'confirmed after reading']) expect(text).not.toContain(leaked);
     expect(verifyChain(a).ok).toBe(true);
+  });
+});
+
+describe('reviewing candidate rules through the JSON route', () => {
+  let author = ''; let owner = ''; let reviewer = ''; let id = ''; let groups: { id: string; type: string; source: string; occurrences: number }[] = [];
+  beforeAll(async () => {
+    author = await login(base, T1, AUTHOR); owner = await login(base, T1, OWNER); reviewer = await login(base, T1, REVIEWER);
+    id = ((await (await upload(author, 'CANDS-for-review')).json()) as Record<string, any>)['import'].id;
+    groups = (await get(author, `/v0/imports/${id}`)).json['candidateGroups'];
+  });
+  it('lists the candidates the owner reviews, identical ones together, with ids to decide on', async () => {
+    expect(groups.map((g) => g.type).sort()).toEqual(['advice_in_option', 'dose_regimen', 'threshold']);
+    expect(groups.find((g) => g.type === 'advice_in_option')!.occurrences).toBe(2);
+    expect(groups.every((g) => /^[0-9a-f]{16}$/.test(g.id))).toBe(true);
+    const j = (await get(author, `/v0/imports/${id}`)).json;
+    expect(j['progress']).toMatchObject({ rules: { total: 3, decided: 0 }, ready: false });
+  });
+  it('is the clinical owner\'s review alone: an author and a reviewer are refused', async () => {
+    for (const [who, token] of [['author', author], ['reviewer', reviewer]] as const) {
+      const r = await decide(token, id, { kind: 'candidate', subject: groups[0]!.id, choice: { outcome: 'information' } });
+      expect(r.status, who).toBe(403);
+    }
+    expect((await decide(author, id, { kind: 'candidate', subject: groups[0]!.id, choice: { outcome: 'information' } })).json['reasons'].join(' ')).toMatch(/Only the clinical owner/);
+  });
+  it('records the owner\'s review, counts it apart from what is left to decide, and keeps the latest', async () => {
+    const dose = groups.find((g) => g.type === 'dose_regimen')!;
+    const r = await decide(owner, id, { kind: 'candidate', subject: dose.id, choice: { outcome: 'rule', population: 'adult' }, note: 'needs a calculator' });
+    expect(r.status).toBe(201);
+    expect(r.json['decision']).toMatchObject({ kind: 'candidate', decidedBy: OWNER, note: 'needs a calculator', choice: { outcome: 'rule', population: 'adult' } });
+    expect(r.json['progress']).toMatchObject({ rules: { total: 3, decided: 1 }, decided: 0 });
+    await decide(owner, id, { kind: 'candidate', subject: dose.id, choice: { outcome: 'information' } });
+    const j = (await get(author, `/v0/imports/${id}`)).json;
+    expect(j['progress'].rules.decided).toBe(1);
+    expect(j['decisions'].find((d: any) => d.subject === dose.id).choice).toEqual({ outcome: 'information' });
+    expect((await get(author, `/v0/imports/${id}/decisions`)).json['decisions'].filter((d: any) => d.subject === dose.id)).toHaveLength(2);
+  });
+  it('refuses a rule with no population, an unknown outcome, extra fields and an item that is not in the import', async () => {
+    const g = groups[0]!.id;
+    expect((await decide(owner, id, { kind: 'candidate', subject: g, choice: { outcome: 'rule' } })).status).toBe(400);
+    expect((await decide(owner, id, { kind: 'candidate', subject: g, choice: { outcome: 'approved' } })).status).toBe(400);
+    expect((await decide(owner, id, { kind: 'candidate', subject: g, choice: { outcome: 'rule', population: 'adult', approved: true } })).status).toBe(400);
+    expect((await decide(owner, id, { kind: 'candidate', subject: g, choice: { outcome: 'information', population: 'adult' } })).status).toBe(400);
+    expect((await decide(owner, id, { kind: 'candidate', subject: 'f'.repeat(16), choice: { outcome: 'information' } })).status).toBe(422);
   });
 });

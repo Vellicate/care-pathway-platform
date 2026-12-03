@@ -41,6 +41,12 @@ D74 storing imports switched on in the test tier (N1 settled by the owner's acti
 | S9 | ~~Where is "what Yes means" declared?~~ **Decided (D78):** the author writes a polarity line beside each Yes/No field in the document. Built and checked in a real browser. The manifest list is kept only as a stop-gap | Dr. Suresh, authors | Done |
 | S10 | **The wording of the polarity line.** The design's example is "Yes means capillary refill under 2 seconds", which does not say normal or abnormal, yet the form must show Normal or Abnormal. I read "Yes means normal: ..." and "Yes means abnormal: ..." (and a trailing "(normal)"), and warn when a line says neither. Is that the convention you want in the template? Also: the line goes directly after the question | Dr. Suresh, authors | A one-page author guide is in `docs/AUTHOR_POLARITY_LINE.md`; the template (DP-06) needs the same wording |
 
+## C4. Reviewing candidate rules (proposed, built, awaiting your confirmation)
+| # | Question | Owner | Note |
+|---|---|---|---|
+| S11 | **The review's wording and choices.** The clinical owner chooses "needs to become a rule" (with a population: adult, child, pregnancy, mixed, not applicable) or "information only, not a rule", plus a note. For advice in an option label: "should become separate guidance the owner approves" or "leave it as it is: it is not guidance". Identical candidates are one item. The review does **not** decide whether an import is ready. Is this right? Should a second reviewer also confirm the owner's review, or only the finished rule and its tests? | Dr. Suresh | Built so it can be changed; nothing in it is ever run |
+| S12 | **Which kind of rule should be built first** in the rules editor, with its golden cases: a **score** (for example the Glasgow Coma Scale), a **criteria list or threshold** (for example CT head after a head injury), or a **dose calculator**? The local anaesthetic calculation is blocked until the unit is corrected (D76) | Dr. Suresh | This decides the next build. I would start with a score, because its answer is a single number that can be checked against known cases |
+
 ## D. Hosting and sovereignty (ADR-028), all still open except D9
 | # | Decision or input | Owner | Note |
 |---|---|---|---|

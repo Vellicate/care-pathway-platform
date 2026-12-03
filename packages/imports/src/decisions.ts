@@ -1,13 +1,13 @@
-import type { IntakeReport, LinkFinding } from '@care-pathway/zip-intake';
+import { POPULATIONS, groupCandidates, type IntakeReport, type LinkFinding } from '@care-pathway/zip-intake';
 import { DECISION_KINDS, DecisionError, type DecisionKind, type ImportDecision } from './types.js';
 
 /**
  * What people decide about an import, checked against what the report actually contains: a decision about something that is
- * not in the report is refused. Conflicts and duplicates are the clinical owner's; hubs, links and library declarations may be
+ * not in the report is refused. Conflicts, duplicates and the review of candidate rules are the clinical owner's; hubs, links and library declarations may be
  * decided by an author or the clinical owner.
  */
 export type RequiredAction = 'import.decide' | 'import.decide.owner';
-export const requiredAction = (kind: DecisionKind): RequiredAction => (kind === 'conflict' || kind === 'duplicate' ? 'import.decide.owner' : 'import.decide');
+export const requiredAction = (kind: DecisionKind): RequiredAction => (kind === 'conflict' || kind === 'duplicate' || kind === 'candidate' ? 'import.decide.owner' : 'import.decide');
 
 export interface OpenItem { readonly kind: DecisionKind; readonly subject: string; readonly label: string; readonly proposed?: string }
 
@@ -117,6 +117,19 @@ export function validateDecision(report: IntakeReport, input: unknown): ValidDec
       if (choice['keepName'] !== undefined) throw bad('"keepName" is only for sections that are the same.');
       return { kind: 'duplicate', subject, choice: { same: false }, note };
     }
+    case 'candidate': {
+      // Review only: "rule" queues the candidate for the rules editor (not built); "information" says it is not a rule. Nothing is ever run.
+      onlyKeys(choice, ['outcome', 'population'], 'the candidate choice');
+      if (!groupCandidates(a.candidates).some((g) => g.id === subject)) throw unknown('That candidate is not in this import.');
+      if (choice['outcome'] === 'rule') {
+        const pop = choice['population'];
+        if (typeof pop !== 'string' || !(POPULATIONS as readonly string[]).includes(pop)) throw bad(`A rule needs a population: ${POPULATIONS.join(', ')}.`);
+        return { kind: 'candidate', subject, choice: { outcome: 'rule', population: pop }, note };
+      }
+      if (choice['outcome'] !== 'information') throw bad('"outcome" must be "rule" or "information".');
+      if (choice['population'] !== undefined) throw bad('A population is only for a rule.');
+      return { kind: 'candidate', subject, choice: { outcome: 'information' }, note };
+    }
     case 'library': {
       onlyKeys(choice, ['kind'], 'the library choice');
       if (!a.packages.some((p) => p.name === subject)) throw unknown(`There is no package "${subject.slice(0, 80)}" in this import.`);
@@ -127,7 +140,7 @@ export function validateDecision(report: IntakeReport, input: unknown): ValidDec
 }
 
 export interface CurrentDecision { readonly kind: DecisionKind; readonly subject: string; readonly choice: Readonly<Record<string, unknown>>; readonly note: string; readonly decidedBy: string; readonly decidedAt: string; readonly seq: number }
-export interface Progress { readonly total: number; readonly decided: number; readonly open: OpenItem[]; readonly incomplete: boolean; /** Issues that block release and cannot be decided away: the document must be corrected and uploaded again. */ readonly blockers: number; readonly ready: boolean; readonly current: CurrentDecision[] }
+export interface Progress { readonly total: number; readonly decided: number; readonly open: OpenItem[]; readonly incomplete: boolean; /** Issues that block release and cannot be decided away: the document must be corrected and uploaded again. */ readonly blockers: number; /** The clinical owner's review of candidate rules. It does not decide whether the import is ready. */ readonly rules: { readonly total: number; readonly decided: number; readonly rule: number; readonly information: number }; readonly ready: boolean; readonly current: CurrentDecision[] }
 
 /** The latest decision on each subject stands; earlier ones stay in the history. `ready` means nothing is left to decide. */
 export function progress(report: IntakeReport, decisions: readonly ImportDecision[]): Progress {
@@ -138,5 +151,8 @@ export function progress(report: IntakeReport, decisions: readonly ImportDecisio
   const open = items.filter((i) => !isDecided(i));
   const current: CurrentDecision[] = [...latest.values()].map((d) => ({ kind: d.kind, subject: d.subject, choice: d.choice, note: d.note, decidedBy: d.decidedBy, decidedAt: d.decidedAt, seq: d.seq }));
   const blockers = report.analysis?.candidates?.blockers ?? 0; // reports stored by older importer versions have none
-  return { total: items.length, decided: items.length - open.length, open, incomplete, blockers, ready: report.accepted && !incomplete && blockers === 0 && open.length === 0, current };
+  const groups = groupCandidates(report.analysis?.candidates);
+  let rule = 0; let information = 0;
+  for (const g of groups) { const d = latest.get(`candidate|${g.id}`); if (d) { if (d.choice['outcome'] === 'rule') rule++; else information++; } }
+  return { total: items.length, decided: items.length - open.length, open, incomplete, blockers, rules: { total: groups.length, decided: rule + information, rule, information }, ready: report.accepted && !incomplete && blockers === 0 && open.length === 0, current };
 }

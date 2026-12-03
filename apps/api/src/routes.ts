@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AppConfig } from '@care-pathway/config';
 import { DECISION_KINDS, DecisionError, progress, requiredAction, validateDecision, type ImportDecision, type ImportJob, type Progress } from '@care-pathway/imports';
-import { IMPORTER_VERSION } from '@care-pathway/zip-intake';
+import { IMPORTER_VERSION, groupCandidates } from '@care-pathway/zip-intake';
 import { RecordError, assertSyntheticLabel, deriveView, validatePayload, verifyHistory, type EventRequest } from '@care-pathway/clinical-record';
 import { DEFAULT_POLICY_CONFIG, ROLES, decide, type Action, type PolicyConfig, type Resource, type Role, type Subject } from '@care-pathway/policy';
 import { SessionError, subjectFromSession, type SessionClaims } from '@care-pathway/sessions';
@@ -275,7 +275,7 @@ async function handleImports(ctx: Ctx, path: string, method: string): Promise<vo
   const tenantId = a.claims.tenantId;
   const deny = (d: { reasons: readonly string[] }) => reply(ctx, 403, { error: 'forbidden', reasons: d.reasons });
   const resource: Resource = { type: 'import', tenantId };
-  const brief = (p: Progress) => ({ total: p.total, decided: p.decided, open: p.open.length, blockers: p.blockers, ready: p.ready, incomplete: p.incomplete });
+  const brief = (p: Progress) => ({ total: p.total, decided: p.decided, open: p.open.length, blockers: p.blockers, rules: { total: p.rules.total, decided: p.rules.decided }, ready: p.ready, incomplete: p.incomplete });
   const summary = async (job: ImportJob, p?: Progress) => {
     const pr = p ?? progress(job.report, await store.decisions(tenantId, job.id));
     return {
@@ -325,7 +325,9 @@ async function handleImports(ctx: Ctx, path: string, method: string): Promise<vo
   const decisions = await store.decisions(tenantId, importId);
   const p = progress(job.report, decisions);
   if (m[2] === 'decisions') return reply(ctx, 200, { decisions, progress: { ...brief(p), openItems: p.open.slice(0, 100) } });
-  return reply(ctx, 200, { import: await summary(job, p), report: job.report, progress: { ...brief(p), openItems: p.open.slice(0, 100) }, decisions: p.current });
+  // The candidates the owner reviews, identical ones together: the ids are what a review decision names.
+  const candidateGroups = groupCandidates(job.report.analysis?.candidates).map((g) => ({ id: g.id, type: g.type, source: g.source, numbers: g.numbers, occurrences: g.occurrences.length }));
+  return reply(ctx, 200, { import: await summary(job, p), report: job.report, progress: { ...brief(p), openItems: p.open.slice(0, 100) }, candidateGroups, decisions: p.current });
 }
 
 

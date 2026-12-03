@@ -169,3 +169,70 @@ describe('the in-memory stores (the same contract the database stores must keep)
     expect(await store.decisions('t2', j1.id)).toEqual([]);
   });
 });
+
+// ---- the clinical owner's review of candidate rules
+import { POPULATIONS, groupCandidates } from '@care-pathway/zip-intake';
+const drop = (label: string, options: string[]): CanonicalElement => ({ type: 'dropdown', label, options, defaultIndex: null, placeholderStripped: true, kind: 'form_field', prov });
+const withCandidates = (): IntakeReport => report({
+  analysis: analyseUpload([
+    ...docs,
+    doc('Trauma/Survey.docx', [para('Drug X 500 mg IV daily for 5 days'), drop('Seizure?', ['Yes. Needs a scan', 'No']), para('Dose: 3 ml/kg'), para('e.g. 3 x 70 \u00f7 1% = 210 \u00f7 10 = 21 ml')]),
+    doc('Pneumonia/Survey.docx', [drop('Seizure?', ['Yes. Needs a scan', 'No'])]),
+  ]),
+});
+
+describe('reviewing candidate rules', () => {
+  const rep = withCandidates();
+  const groups = groupCandidates(rep.analysis!.candidates);
+  const advice = groups.find((g) => g.type === 'advice_in_option')!;
+  const dose = groups.find((g) => g.type === 'dose_regimen')!;
+
+  it('groups identical candidates, so the same thing is reviewed once, and leaves out blockers', () => {
+    expect(advice.occurrences).toHaveLength(2); // the same question in two documents
+    expect(groups.filter((g) => g.type === 'advice_in_option')).toHaveLength(1);
+    expect(groups.some((g) => g.type === 'formula')).toBe(false); // the unit conflict is a blocker: fixed in the document, not reviewed here
+    expect(groups.every((g) => /^[0-9a-f]{16}$/.test(g.id))).toBe(true);
+    expect(groupCandidates(withCandidates().analysis!.candidates).map((g) => g.id)).toEqual(groups.map((g) => g.id)); // stable
+    expect(groupCandidates(undefined)).toEqual([]);
+  });
+  it('is the clinical owner\'s review alone', () => {
+    expect(requiredAction('candidate')).toBe('import.decide.owner');
+  });
+  it('accepts "needs a rule" with a population, and "information only" without one', () => {
+    expect(validateDecision(rep, { kind: 'candidate', subject: dose.id, choice: { outcome: 'rule', population: 'adult' }, note: 'to build' })).toEqual({ kind: 'candidate', subject: dose.id, choice: { outcome: 'rule', population: 'adult' }, note: 'to build' });
+    expect(validateDecision(rep, { kind: 'candidate', subject: dose.id, choice: { outcome: 'information' } })).toMatchObject({ choice: { outcome: 'information' }, note: '' });
+    for (const population of POPULATIONS) expect(validateDecision(rep, { kind: 'candidate', subject: dose.id, choice: { outcome: 'rule', population } }).choice).toEqual({ outcome: 'rule', population });
+  });
+  it('refuses a rule without a known population, information with one, unknown outcomes and fields, and subjects that are not in the import', () => {
+    const bad = (choice: unknown, subject = dose.id) => () => validateDecision(rep, { kind: 'candidate', subject, choice });
+    expect(bad({ outcome: 'rule' })).toThrow(/needs a population/);
+    expect(bad({ outcome: 'rule', population: 'elderly' })).toThrow(/needs a population/);
+    expect(bad({ outcome: 'information', population: 'adult' })).toThrow(/only for a rule/);
+    expect(bad({ outcome: 'approved' })).toThrow(/"outcome" must be/);
+    expect(bad({})).toThrow(/"outcome" must be/);
+    expect(bad({ outcome: 'rule', population: 'adult', approved: true })).toThrow(/Unknown field/);
+    expect(bad({ outcome: 'information' }, 'f'.repeat(16))).toThrow(/not in this import/);
+    const blocker = rep.analysis!.candidates.candidates.find((c) => c.severity === 'blocker')!;
+    expect(blocker).toBeDefined();
+    expect(bad({ outcome: 'information' }, blocker.id)).toThrow(/not in this import/);
+  });
+  it('counts the review separately and never lets it decide whether the import is ready', async () => {
+    const store = new InMemoryImportStore();
+    const job = await store.create('t1', { uploadedBy: 'u1', uploadName: 'up', sha256: rep.sha256, sizeBytes: 1, status: 'accepted', importerVersion: 'v', limitsProfile: 'test', objectStored: true, report: rep });
+    const before = progress(rep, []);
+    expect(before.rules).toEqual({ total: groups.length, decided: 0, rule: 0, information: 0 });
+    await store.addDecision('t1', { importId: job.id, ...validateDecision(rep, { kind: 'candidate', subject: dose.id, choice: { outcome: 'rule', population: 'child' } }), decidedBy: 'u1' });
+    await store.addDecision('t1', { importId: job.id, ...validateDecision(rep, { kind: 'candidate', subject: advice.id, choice: { outcome: 'information' } }), decidedBy: 'u1' });
+    const after = progress(rep, await store.decisions('t1', job.id));
+    expect(after.rules).toEqual({ total: groups.length, decided: 2, rule: 1, information: 1 });
+    expect([after.total, after.decided, after.open.length]).toEqual([before.total, before.decided, before.open.length]); // structure unchanged
+    expect(after.open.every((i) => i.kind !== 'candidate')).toBe(true);
+    // the latest review of an item stands
+    await store.addDecision('t1', { importId: job.id, ...validateDecision(rep, { kind: 'candidate', subject: dose.id, choice: { outcome: 'information' }, note: 'changed my mind' }), decidedBy: 'u1' });
+    expect(progress(rep, await store.decisions('t1', job.id)).rules).toEqual({ total: groups.length, decided: 2, rule: 0, information: 2 });
+  });
+  it('has nothing to review in a report from an older importer version', () => {
+    const old = report({ analysis: { ...A, candidates: undefined as never } });
+    expect(progress(old, []).rules).toEqual({ total: 0, decided: 0, rule: 0, information: 0 });
+  });
+});

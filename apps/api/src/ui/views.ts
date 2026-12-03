@@ -1,5 +1,5 @@
 import { conflictSubject, linkSubject, type ImportDecision, type ImportJob, type OpenItem, type Progress } from '@care-pathway/imports';
-import { CANDIDATE_TYPES, fileKey, type CandidateReport, type CandidateType, type DuplicateGroup, type LinkFinding, type PackageAnalysis, type SharedSection } from '@care-pathway/zip-intake';
+import { CANDIDATE_TYPES, POPULATIONS, TRIAGE_TYPES, fileKey, groupCandidates, type CandidateGroup, type CandidateReport, type CandidateType, type DuplicateGroup, type LinkFinding, type PackageAnalysis, type SharedSection } from '@care-pathway/zip-intake';
 import { baseName, disp, esc, fmtTime, folderOf, layout, type Flash } from './html.js';
 import { userLabel } from './users.js';
 
@@ -147,6 +147,7 @@ const TYPE_LABEL: Record<CandidateType, string> = {
   formula: 'Formulas and worked examples', advice_in_option: 'Advice carried inside an option label', conditional: 'Conditional instructions',
   polarity_conflict: 'Yes/No meaning problems',
 };
+const POP_LABEL: Record<string, string> = { adult: 'Adult', child: 'Child', pregnancy: 'Pregnancy', mixed: 'Mixed (more than one)', not_applicable: 'Not applicable' };
 const numText = (n: { value: string; unit: string; comparator?: string }) => `${n.comparator ?? ''}${n.value}${n.unit ? ` ${n.unit}` : ''}`;
 
 /** Issues that block release: shown first, because the document must be corrected and uploaded again. */
@@ -182,20 +183,26 @@ const warningsText = (c: CandidateReport): string => {
 };
 
 /** Everything the importer found that looks like a rule or a calculation. Listed only: nothing is approved and nothing is run. */
-function candidatesSection(cands: CandidateReport | undefined): string {
+function candidatesSection(jobId: string, cands: CandidateReport | undefined, p: Progress): string {
   if (!cands) return '';
   const total = cands.candidates.length;
   if (total === 0) return '<h2 id="rules">Rules and calculations found</h2><p>None were found in the text.</p>';
+  const groups = groupCandidates(cands);
   const rows = CANDIDATE_TYPES.filter((t) => cands.counts[t] > 0);
-  const summary = wrap('Candidate rules by type', `<table><caption>What was found, by type</caption><thead><tr><th scope="col">Type</th><th scope="col">Found</th></tr></thead><tbody>${rows.map((t) => `<tr><th scope="row">${esc(TYPE_LABEL[t])}</th><td>${cands.counts[t]}</td></tr>`).join('')}</tbody></table>`);
-  const details = rows.map((t) => {
-    const items = cands.candidates.filter((c) => c.type === t);
-    const shown = items.slice(0, 40);
-    return `<details><summary>${esc(TYPE_LABEL[t])} (${items.length})</summary>${t === 'advice_in_option' ? `<p class="small">${cands.adviceOptionSets.total} different option set${cands.adviceOptionSets.total === 1 ? '' : 's'}; ${cands.adviceOptionSets.yesPeriod} of them ${cands.adviceOptionSets.yesPeriod === 1 ? 'uses' : 'use'} &ldquo;Yes.&rdquo; exactly. Each is a warning: advice should be separate from the answer.</p>` : ''}${wrap(`Candidates: ${TYPE_LABEL[t]}`, `<table><caption>${esc(TYPE_LABEL[t])}</caption><thead><tr><th scope="col">Document</th><th scope="col">Text found</th><th scope="col">Numbers</th></tr></thead><tbody>${shown.map((c) => `<tr><td>${disp(baseName(c.file), 60)}</td><td>${disp(c.source, 220)}</td><td>${c.numbers.slice(0, 6).map((n) => esc(numText(n))).join(', ')}</td></tr>`).join('')}</tbody></table>`)}${items.length > shown.length ? `<p class="small">And ${items.length - shown.length} more (the full list is in the stored report).</p>` : ''}</details>`;
-  }).join('');
+  const lookup = new Map(p.current.filter((d) => d.kind === 'candidate').map((d) => [d.subject, d]));
+  const link = (t: CandidateType) => `/ui/imports/${esc(jobId)}/candidates?type=${t}`;
+  const cell = (t: CandidateType): string => {
+    if (!TRIAGE_TYPES.includes(t)) return '<td>&ndash;</td><td>Put right in the document</td>';
+    const g = groups.filter((x) => x.type === t);
+    const done = g.filter((x) => lookup.has(x.id)).length;
+    return `<td>${g.length}</td><td>${done} of ${g.length}</td>`;
+  };
+  const summary = wrap('Candidate rules by type', `<table><caption>What was found, by type</caption><thead><tr><th scope="col">Type</th><th scope="col">Found</th><th scope="col">Different</th><th scope="col">Reviewed</th></tr></thead><tbody>${rows.map((t) => `<tr><th scope="row"><a href="${link(t)}">${esc(TYPE_LABEL[t])}</a></th><td>${cands.counts[t]}</td>${cell(t)}</tr>`).join('')}</tbody></table>`);
+  const r = p.rules;
   return `<h2 id="rules">Rules and calculations found (${total})</h2>
-<p><strong>Listed only.</strong> These were found in the text. None is approved and nothing is ever run. The clinical owner turns a candidate into a rule in a later step.${warningsText(cands)}${cands.truncated ? ' The list was cut at its limit.' : ''}</p>
-${summary}${details}`;
+<p><strong>Listed only.</strong> These were found in the text. None is approved and nothing is ever run. The clinical owner reviews each one; a rule is built, tested and approved by a second reviewer in a later step.${warningsText(cands)}${cands.truncated ? ' The list was cut at its limit.' : ''}</p>
+<p>Reviewed by the clinical owner: <strong>${r.decided} of ${r.total}</strong> different items (${r.rule} need a rule, ${r.information} are information only). This does not decide whether the import is ready. Choose a type to review it, or to read its list.</p>
+${summary}`;
 }
 
 const describeChoice = (d: Pick<ImportDecision, 'kind' | 'choice'>): string => {
@@ -206,6 +213,7 @@ const describeChoice = (d: Pick<ImportDecision, 'kind' | 'choice'>): string => {
     case 'conflict': return ch['action'] === 'adopt_proposal' ? 'Adopted the proposal' : ch['action'] === 'choose_base' ? 'Chose a different base' : 'Kept the versions separate';
     case 'duplicate': return ch['same'] === true ? `The same section${ch['keepName'] ? ` (kept the name ${String(ch['keepName'])})` : ''}` : 'Different sections';
     case 'library': return `Declared a ${String(ch['kind'])}`;
+    case 'candidate': return ch['outcome'] === 'rule' ? `Needs a rule (${POP_LABEL[String(ch['population'])] ?? String(ch['population'])})` : 'Information only, not a rule';
   }
 };
 
@@ -237,14 +245,14 @@ export function importPage(banner: string | null, user: PageUser, job: ImportJob
   body += section('Sections with several versions', of('conflict').map((i) => conflictItem(c, i, conflicts.get(i.subject), user.canOwner)));
   body += section('Sections with identical content', of('duplicate').map((i) => duplicateItem(c, i, dups.get(i.subject), user.canOwner)));
 
-  const cur = p.current;
+  const cur = p.current.filter((d) => d.kind !== 'candidate'); // the reviews of candidate rules have their own pages
   body += `<h2>Decided (${cur.length})</h2>${cur.length === 0 ? '<p>Nothing decided yet.</p>' : `<details><summary>Show the ${cur.length} decisions that stand</summary>${wrap('Decisions that stand', `<table><caption>Latest decision on each item</caption><thead><tr><th scope="col">About</th><th scope="col">Decision</th><th scope="col">By</th><th scope="col">When</th></tr></thead><tbody>${cur.map((d) => {
     const f = d.kind === 'link' ? findings.get(d.subject) : undefined;
     const about = d.kind === 'link' ? (f ? `Link in ${baseName(f.from)} to ${baseName(decoded(f.target))}` : 'A link') : d.kind === 'duplicate' ? 'Identical sections' : d.kind === 'conflict' ? `Section ${d.subject.split('|')[0]}` : `${d.kind === 'hub' ? 'Main page of' : 'Folder'} ${d.subject}`;
     return `<tr><td>${disp(about, 120)}</td><td>${disp(describeChoice(d), 200)}${d.note ? `<br><span class="small">Note: ${disp(d.note, 200)}</span>` : ''}</td><td>${esc(userLabel(d.decidedBy))}</td><td>${esc(fmtTime(d.decidedAt))}</td></tr>`;
   }).join('')}</tbody></table>`)}</details><p><a href="/ui/imports/${esc(job.id)}/history">The full history, including decisions that were changed</a></p>`}`;
 
-  body += polaritySection(a.candidates) + candidatesSection(a.candidates);
+  body += polaritySection(a.candidates) + candidatesSection(job.id, a.candidates, p);
 
   const info: string[] = [];
   const libs = a.packages.filter((x) => x.hub.rule === 'library');
@@ -258,6 +266,86 @@ export function importPage(banner: string | null, user: PageUser, job: ImportJob
 }
 
 export function historyPage(banner: string | null, user: PageUser, job: ImportJob, decisions: readonly ImportDecision[]): string {
-  const rows = decisions.length === 0 ? '<p>No decisions have been recorded.</p>' : wrap('History of decisions', `<table><caption>Every decision, oldest first. The latest on each item is the one that stands.</caption><thead><tr><th scope="col">#</th><th scope="col">Kind</th><th scope="col">About</th><th scope="col">Decision</th><th scope="col">By</th><th scope="col">When</th></tr></thead><tbody>${decisions.map((d) => `<tr><td>${d.seq}</td><td>${esc(d.kind)}</td><td class="path">${disp(d.subject, 120)}</td><td>${disp(describeChoice(d), 200)}${d.note ? `<br><span class="small">Note: ${disp(d.note, 200)}</span>` : ''}</td><td>${esc(userLabel(d.decidedBy))}</td><td>${esc(fmtTime(d.decidedAt))}</td></tr>`).join('')}</tbody></table>`);
+  const sources = new Map(groupCandidates(job.report.analysis?.candidates).map((g) => [g.id, `${TYPE_LABEL[g.type]}: ${g.source}`]));
+  const rows = decisions.length === 0 ? '<p>No decisions have been recorded.</p>' : wrap('History of decisions', `<table><caption>Every decision, oldest first. The latest on each item is the one that stands.</caption><thead><tr><th scope="col">#</th><th scope="col">Kind</th><th scope="col">About</th><th scope="col">Decision</th><th scope="col">By</th><th scope="col">When</th></tr></thead><tbody>${decisions.map((d) => `<tr><td>${d.seq}</td><td>${esc(d.kind)}</td><td class="path">${disp(d.kind === 'candidate' ? (sources.get(d.subject) ?? d.subject) : d.subject, 160)}</td><td>${disp(describeChoice(d), 200)}${d.note ? `<br><span class="small">Note: ${disp(d.note, 200)}</span>` : ''}</td><td>${esc(userLabel(d.decidedBy))}</td><td>${esc(fmtTime(d.decidedAt))}</td></tr>`).join('')}</tbody></table>`);
   return shell(banner, user, 'History', `<p><a href="/ui/imports/${esc(job.id)}">&larr; Back to the import</a></p><h1>History of decisions</h1><p>${disp(job.uploadName || 'Import', 100)}</p>${rows}`);
+}
+
+// ---------------------------------------------------------------- reviewing candidate rules
+
+/** After a mistake in a form, what the person had chosen and what was wrong, so the item shows both. */
+export interface CandidatePrefill { readonly subject: string; readonly outcome: string; readonly population: string; readonly note: string; readonly error: string }
+export interface CandidatesView { readonly type: CandidateType; readonly page: number; readonly show: 'all' | 'open'; readonly prefill?: CandidatePrefill }
+export const GROUPS_PER_PAGE = 15;
+const RULE_LABEL = (t: CandidateType) => (t === 'advice_in_option' ? 'This should become separate guidance that the owner approves' : 'This needs to become a rule');
+const INFO_LABEL = (t: CandidateType) => (t === 'advice_in_option' ? 'Leave it as it is: it is not guidance' : 'Information only, not a rule');
+const candUrl = (jobId: string, v: CandidatesView, extra = '') => `/ui/imports/${esc(jobId)}/candidates?type=${v.type}&amp;page=${v.page}&amp;show=${v.show}${extra}`;
+
+function candidateItem(job: ImportJob, csrf: string, g: CandidateGroup, d: ImportDecision | undefined, can: boolean, v: CandidatesView): string {
+  const hid = `g-${g.id}`;
+  const files = [...new Set(g.occurrences.map((o) => o.file))];
+  const where = `${files.slice(0, 4).map((f) => disp(baseName(f), 50)).join(', ')}${files.length > 4 ? ` and ${files.length - 4} more` : ''}`;
+  const times = g.occurrences.length > 1 ? ` Appears ${g.occurrences.length} times.` : '';
+  const nums = g.numbers.length ? ` Numbers: ${g.numbers.slice(0, 6).map((n) => esc(numText(n))).join(', ')}.` : '';
+  const status = d
+    ? `<p class="small"><strong>Reviewed:</strong> ${disp(describeChoice(d), 120)} by ${esc(userLabel(d.decidedBy))} on ${esc(fmtTime(d.decidedAt))}.${d.note ? ` Note: ${disp(d.note, 200)}` : ''}</p>`
+    : '<p class="small"><strong>Not reviewed yet.</strong></p>';
+  const pf = v.prefill?.subject === g.id ? v.prefill : undefined;
+  const rule = pf ? pf.outcome === 'rule' : d?.choice['outcome'] === 'rule'; const info = pf ? pf.outcome === 'information' : d?.choice['outcome'] === 'information'; const pop = pf ? pf.population : d?.choice['population'];
+  const problem = pf ? `<p class="flash error"><strong>Not saved.</strong> ${disp(pf.error, 300)}</p>` : '';
+  const formHtml = `<form method="post" action="/ui/imports/${esc(job.id)}/decide">
+<input type="hidden" name="_csrf" value="${esc(csrf)}"><input type="hidden" name="kind" value="candidate"><input type="hidden" name="subject" value="${esc(g.id)}"><input type="hidden" name="return" value="${esc(`${v.type}|${v.page}|${v.show}`)}">
+<fieldset><legend>What is this?</legend>
+<div class="choice"><input type="radio" id="${hid}-rule" name="outcome" value="rule"${rule ? ' checked' : ''}><label for="${hid}-rule">${esc(RULE_LABEL(g.type))}</label></div>
+<div class="choice"><input type="radio" id="${hid}-info" name="outcome" value="information"${info ? ' checked' : ''}><label for="${hid}-info">${esc(INFO_LABEL(g.type))}</label></div>
+</fieldset>
+<label class="field" for="${hid}-pop">Population (needed when it becomes a rule)</label><select id="${hid}-pop" name="population"><option value="">Choose...</option>${POPULATIONS.map((x) => `<option value="${x}"${pop === x ? ' selected' : ''}>${esc(POP_LABEL[x]!)}</option>`).join('')}</select>
+<label class="field" for="${hid}-note">Note (optional)</label><input type="text" id="${hid}-note" name="note" maxlength="500" autocomplete="off"${pf?.note ? ` value="${esc(pf.note)}"` : ''}>
+<p><button type="submit">Save this review</button></p></form>`;
+  const short = g.source.length > 110 ? `${g.source.slice(0, 110)}...` : g.source;
+  return `<div class="item${can ? '' : ' locked'}" role="group" aria-labelledby="${hid}-h" id="${hid}"><h3 id="${hid}-h">${disp(short, 120)}</h3>${g.source.length > 110 ? `<p class="path">${disp(g.source, 400)}</p>` : ''}<p class="small">Found in ${where}.${times}${nums}</p>${status}${problem}${can ? formHtml : '<p class="small"><strong>Only the clinical owner reviews candidate rules.</strong> You can read this item but not review it.</p>'}</div>`;
+}
+
+export function candidatesPage(banner: string | null, user: PageUser, job: ImportJob, decisions: readonly ImportDecision[], v: CandidatesView, flash?: Flash): string {
+  const cands = job.report.analysis?.candidates;
+  const back = `<p><a href="/ui/imports/${esc(job.id)}#rules">&larr; Back to the import</a></p><h1>Candidate rules</h1><p>${disp(job.uploadName || 'Import', 100)}</p>`;
+  if (!cands) return shell(banner, user, 'Candidate rules', `${back}<p>This import was stored by an older version of the importer and has no list of candidate rules. Upload the ZIP again to get one.</p>`, flash);
+  const latest = new Map<string, ImportDecision>();
+  for (const d of [...decisions].sort((x, y) => x.seq - y.seq)) if (d.kind === 'candidate') latest.set(d.subject, d);
+  const groups = groupCandidates(cands);
+  const countOf = (t: CandidateType) => (TRIAGE_TYPES.includes(t) ? groups.filter((g) => g.type === t).length : cands.candidates.filter((c) => c.type === t).length);
+  const kinds = CANDIDATE_TYPES.filter((t) => cands.counts[t] > 0 || t === v.type);
+  const nav = `<nav aria-label="Kinds of candidate"><ul class="kinds">${kinds.map((t) => (t === v.type ? `<li><strong aria-current="page">${esc(TYPE_LABEL[t])} (${countOf(t)})</strong></li>` : `<li><a href="/ui/imports/${esc(job.id)}/candidates?type=${t}">${esc(TYPE_LABEL[t])} (${countOf(t)})</a></li>`)).join('')}</ul></nav>`;
+  const intro = '<p><strong>Listed only.</strong> Nothing here is approved and nothing is ever run. Your review says whether each item needs to become a rule; the rule itself is built, tested and approved by a second reviewer in a later step.</p>';
+  let body = `${back}${intro}${nav}<h2 id="group-list">${esc(TYPE_LABEL[v.type])}</h2>`;
+
+  if (!TRIAGE_TYPES.includes(v.type)) {
+    const list = cands.candidates.filter((c) => c.type === v.type);
+    const pages = Math.max(1, Math.ceil(list.length / 25)); const page = Math.min(Math.max(1, v.page), pages);
+    const slice = list.slice((page - 1) * 25, page * 25);
+    body += list.length === 0 ? '<p>None of this kind were found.</p>' : `<p>These are problems to put right in the document, so they are not reviewed here.</p>${wrap('Yes/No meaning problems', `<table><caption>${esc(TYPE_LABEL[v.type])}</caption><thead><tr><th scope="col">Document</th><th scope="col">How serious</th><th scope="col">What is wrong</th></tr></thead><tbody>${slice.map((c) => `<tr><td>${disp(baseName(c.file), 60)}</td><td>${c.severity === 'blocker' ? 'Blocker' : 'Warning'}</td><td>${c.issues.map((i) => disp(i, 400)).join(' ')}</td></tr>`).join('')}</tbody></table>`)}${pager(job.id, v, page, pages)}`;
+    return shell(banner, user, `Candidate rules: ${TYPE_LABEL[v.type]}`, body, flash);
+  }
+
+  const all = groups.filter((g) => g.type === v.type);
+  const done = all.filter((g) => latest.has(g.id)).length;
+  const list = v.show === 'open' ? all.filter((g) => !latest.has(g.id)) : all;
+  const pages = Math.max(1, Math.ceil(list.length / GROUPS_PER_PAGE)); const page = Math.min(Math.max(1, v.page), pages);
+  const here: CandidatesView = { ...v, page };
+  const filt = (show: 'all' | 'open', text: string) => (v.show === show ? `<strong>${text}</strong>` : `<a href="/ui/imports/${esc(job.id)}/candidates?type=${v.type}&amp;show=${show}">${text}</a>`);
+  if (all.length === 0) return shell(banner, user, `Candidate rules: ${TYPE_LABEL[v.type]}`, `${body}<p>None of this kind were found.</p>`, flash);
+  body += `<p>${done} of ${all.length} different items reviewed. Show: ${filt('all', `all (${all.length})`)} | ${filt('open', `still to review (${all.length - done})`)}</p>`;
+  if (v.type === 'advice_in_option') body += `<p class="small">${cands.adviceOptionSets.total} different option set${cands.adviceOptionSets.total === 1 ? '' : 's'}; ${cands.adviceOptionSets.yesPeriod} of them ${cands.adviceOptionSets.yesPeriod === 1 ? 'uses' : 'use'} &ldquo;Yes.&rdquo; exactly. Advice should be separate from the answer, not written into the option label.</p>`;
+  const shown = list.slice((page - 1) * GROUPS_PER_PAGE, page * GROUPS_PER_PAGE);
+  body += list.length === 0 ? '<p>Everything of this kind has been reviewed.</p>' : shown.map((g) => candidateItem(job, user.csrf, g, latest.get(g.id), user.canOwner, here)).join('');
+  body += pager(job.id, here, page, pages);
+  // The reason for a mistake is shown at the item; if that item is not on this page, it is shown at the top instead.
+  const unseen: Flash | undefined = v.prefill && !shown.some((g) => g.id === v.prefill!.subject) ? { kind: 'error', text: v.prefill.error } : undefined;
+  return shell(banner, user, `Candidate rules: ${TYPE_LABEL[v.type]}`, body, unseen ?? flash);
+}
+
+function pager(jobId: string, v: CandidatesView, page: number, pages: number): string {
+  if (pages <= 1) return '';
+  const at = (n: number) => `/ui/imports/${esc(jobId)}/candidates?type=${v.type}&amp;page=${n}&amp;show=${v.show}`;
+  return `<nav aria-label="Pages" class="pager">${page > 1 ? `<a href="${at(page - 1)}">&larr; Previous page</a>` : ''}<span>Page ${page} of ${pages}</span>${page < pages ? `<a href="${at(page + 1)}">Next page &rarr;</a>` : ''}</nav>`;
 }

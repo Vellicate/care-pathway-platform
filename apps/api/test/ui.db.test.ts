@@ -13,7 +13,7 @@ import { createTestDb, type TestDb } from '../../../packages/adapters-postgres/t
 import { createHash } from 'node:crypto';
 import type { IntakeOutcome } from '@care-pathway/zip-intake';
 import { multipartBody } from './fixtures/multipart.js';
-import { scenario } from './fixtures/import-scenario.js';
+import { scenario, scenarioWithCandidates } from './fixtures/import-scenario.js';
 
 // The screens on the real database stores, with the real seeded synthetic people.
 const SECRET = 'B'.repeat(32);
@@ -30,7 +30,7 @@ beforeAll(async () => {
     directory: new PostgresDirectory(db.pool, 'synthetic', 'care_app'),
     audit: { append: (t, i) => auditStore.append(ctxFor(t), i), recent: async (t, limit) => { const all = await auditStore.events(ctxFor(t)); return { events: all.slice(-limit), chainOk: verifyChain(all).ok }; } },
     imports: { store, objects: new PostgresObjectStore(db.pool, 'synthetic', 'care_app') },
-    intake: { maxBytes: 100_000, profile: 'test', async run(zip): Promise<IntakeOutcome> { return { report: scenario(createHash('sha256').update(zip).digest('hex')), sandbox: { timedOut: false, networkIsolated: false, durationMs: 1 } }; } },
+    intake: { maxBytes: 100_000, profile: 'test', async run(zip): Promise<IntakeOutcome> { return { report: (zip.toString().startsWith('cands') ? scenarioWithCandidates : scenario)(createHash('sha256').update(zip).digest('hex')), sandbox: { timedOut: false, networkIsolated: false, durationMs: 1 } }; } },
     testLoginSecret: SECRET,
   };
   importId = (await store.create(SYNTHETIC_TENANT_A, { uploadedBy: UI_USERS[0]!.userId, uploadName: 'On PostgreSQL', sha256: 'e'.repeat(64), sizeBytes: 1, status: 'accepted', importerVersion: 'v1', limitsProfile: 'test', objectStored: true, report: scenario('e'.repeat(64)) })).id;
@@ -89,5 +89,24 @@ describe('the screens on PostgreSQL', () => {
     const job = await db.pool.query('SELECT upload_name, status, object_stored FROM cp.import_job WHERE sha256 = $1', [sha]);
     expect(job.rows).toEqual([{ upload_name: 'From the screen', status: 'accepted', object_stored: true }]);
     expect((await db.pool.query('SELECT count(*)::int AS n FROM cp.import_object WHERE sha256 = $1', [sha])).rows[0].n).toBe(1);
+  });
+
+  it('lets the clinical owner review a candidate rule through the screen, stored once in the database, and refuses an author', async () => {
+    const signIn = async (who: string) => jarOf(await fetch(`${base}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base }, body: new URLSearchParams({ who, secret: SECRET }) }));
+    const get = async (jar: Record<string, string>, path: string) => (await fetch(`${base}${path}`, { redirect: 'manual', headers: { cookie: hdr(jar) } })).text();
+    const owner = await signIn('clinical_owner'); const author = await signIn('author');
+    const csrf = (html: string) => /name="_csrf" value="([0-9a-f]+)"/.exec(html)![1]!;
+    const up = await fetch(`${base}/ui/imports/upload`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'multipart/form-data; boundary=XC', cookie: hdr(owner), origin: base }, body: multipartBody('XC', [{ name: '_csrf', data: csrf(await get(owner, '/ui/imports')) }, { name: 'file', filename: 'Candidates.zip', type: 'application/zip', data: 'cands-for-the-database' }]) as unknown as BodyInit });
+    expect(up.status).toBe(303);
+    const id = /imports\/([0-9a-f-]{36})/.exec(up.headers.get('location')!)![1]!;
+    const page = await get(owner, `/ui/imports/${id}/candidates?type=dose_regimen`);
+    const subject = /name="subject" value="([0-9a-f]{16})"/.exec(page)![1]!;
+    const post = (jar: Record<string, string>, fields: Record<string, string>) => fetch(`${base}/ui/imports/${id}/decide`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: hdr(jar), origin: base }, body: new URLSearchParams({ _csrf: csrf(page), kind: 'candidate', subject, ...fields }) });
+    expect((await post(author, { outcome: 'information' })).status).toBe(403);
+    const ok = await post(owner, { outcome: 'rule', population: 'child', note: 'weight based', return: 'dose_regimen|1|all' });
+    expect(ok.status).toBe(303);
+    const rows = await db.pool.query("SELECT kind, subject, choice, note, decided_by FROM cp.import_decision WHERE import_id = $1 AND kind = 'candidate'", [id]);
+    expect(rows.rows).toEqual([{ kind: 'candidate', subject, choice: { outcome: 'rule', population: 'child' }, note: 'weight based', decided_by: UI_USERS[1]!.userId }]);
+    expect(await get(owner, `/ui/imports/${id}/candidates?type=dose_regimen`)).toContain('Needs a rule (Child)');
   });
 });

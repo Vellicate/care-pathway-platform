@@ -107,6 +107,13 @@ describe('decisions', () => {
     expect(await store.decisions(SYNTHETIC_TENANT_B, job.id)).toEqual([]);
     expect(await store.decisions(SYNTHETIC_TENANT_A, 'not-a-uuid')).toEqual([]);
   });
+  it('keep the review of a candidate rule too (migration 0006 allows the kind), and still refuse other kinds', async () => {
+    const job = await store.create(SYNTHETIC_TENANT_A, newJob(hex('c')));
+    const d = await store.addDecision(SYNTHETIC_TENANT_A, { importId: job.id, kind: 'candidate', subject: '0123456789abcdef', choice: { outcome: 'rule', population: 'adult' }, note: 'to build', decidedBy: AUTHOR_A.id });
+    expect(d).toMatchObject({ kind: 'candidate', choice: { outcome: 'rule', population: 'adult' } });
+    expect((await store.decisions(SYNTHETIC_TENANT_A, job.id)).map((x) => x.kind)).toEqual(['candidate']);
+    expect(await msg(store.addDecision(SYNTHETIC_TENANT_A, { importId: job.id, kind: 'approved', subject: 'x', choice: {}, note: '', decidedBy: AUTHOR_A.id } as never))).toMatch(/check constraint/);
+  });
   it('cannot be recorded against another tenant\'s import or by another tenant\'s user', async () => {
     const job = await store.create(SYNTHETIC_TENANT_A, newJob(hex('a')));
     expect(await msg(store.addDecision(SYNTHETIC_TENANT_B, { importId: job.id, kind: 'library', subject: 'x', choice: { kind: 'library' }, note: '', decidedBy: ADMIN_B.id }))).toMatch(/foreign key|violates/);

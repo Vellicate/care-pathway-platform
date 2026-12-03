@@ -57,4 +57,6 @@ summary{cursor:pointer;font-weight:600;min-height:3rem;display:flex;align-items:
 .small{font-size:.9rem;color:var(--muted)}
 @media (max-width:40rem){main{padding:.75rem}th,td{padding:.4rem}}
 @media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+.kinds{list-style:none;padding:0;margin:.75rem 0;display:flex;flex-wrap:wrap;gap:.5rem 1.5rem}
+.pager{display:flex;gap:1.25rem;align-items:center;margin:1.25rem 0}
 `;
