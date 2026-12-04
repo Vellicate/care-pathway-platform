@@ -60,7 +60,7 @@ describe('what stops a definition being complete', () => {
   });
   it('names each option without points, and cannot give a range until they are set', () => {
     const d = def({ components: [{ id: 'alpha', label: 'Alpha', options: [{ id: 'a0', label: 'None', points: null }, { id: 'a1', label: 'Some', points: 1 }] }], bands: [] });
-    expect(definitionProblems(d)).toEqual(['"None" in "Alpha" has no points yet.']);
+    expect(definitionProblems(d)).toEqual(['"None" in "Alpha" has no points yet: give it points, or tick "Not an answer" if it is only a prompt.']);
     expect(totalRange(d)).toBeNull();
   });
   it('finds a gap, an overlap, and bands that start or end in the wrong place', () => {
@@ -72,6 +72,36 @@ describe('what stops a definition being complete', () => {
     expect(p([{ id: 'b', from: 3, to: 6, label: 'B' }, { id: 'a', from: 0, to: 2, label: 'A' }])).toBe(''); // order does not matter
   });
   it('allows a score with no bands: it then gives a total only', () => { expect(definitionProblems(def({ bands: [] }))).toEqual([]); });
+});
+
+describe('an option that is only a prompt', () => {
+  // A list in a document often starts with its own name ("EYES") as a prompt: it is kept, but it is not an answer.
+  const prompted = (over: Record<string, unknown> = {}) => def({ components: [
+    { id: 'alpha', label: 'Block', options: [{ id: 'p', label: 'ALPHA', points: null, excluded: true }, { id: 'a0', label: 'None', points: 0 }, { id: 'a1', label: 'Some', points: 1 }, { id: 'a2', label: 'Lots', points: 2 }] },
+    { id: 'beta', label: 'Block', options: [{ id: 'p', label: 'BETA', points: null, excluded: true }, { id: 'b0', label: 'No', points: 0 }, { id: 'b1', label: 'Yes', points: 3 }] },
+  ], bands: [], ...over });
+  it('is kept in the rule, but never counts and gives no points', () => {
+    const d = prompted();
+    expect(d.components[0]!.options[0]).toEqual({ id: 'p', label: 'ALPHA', points: null, excluded: true });
+    expect(totalRange(d)).toEqual({ min: 0, max: 5 });
+    expect(definitionProblems(d)).toEqual([]);
+  });
+  it('can never be chosen, in an answer or in a golden case', () => {
+    const d = prompted();
+    expect(throwsMsg(() => evaluate(d, { alpha: 'p', beta: 'b0' }))).toMatch(/"ALPHA" is not an answer to "Block"/);
+    expect(evaluate(d, { alpha: 'a2', beta: 'b1' }).total).toBe(5);
+    expect(throwsMsg(() => parseGolden([{ id: 'g', label: 'x', answers: { alpha: 'p', beta: 'b0' }, expectedTotal: 0, expectedBand: null }], d))).toMatch(/not an option of "Block"/);
+  });
+  it('cannot carry points, and a question left with fewer than two answers is not complete', () => {
+    expect(throwsMsg(() => def({ components: [{ id: 'alpha', label: 'Block', options: [{ id: 'p', label: 'ALPHA', points: 1, excluded: true }, { id: 'a0', label: 'None', points: 0 }] }] }))).toMatch(/cannot have points/);
+    expect(throwsMsg(() => def({ components: [{ id: 'alpha', label: 'Block', options: [{ id: 'p', label: 'ALPHA', points: null, excluded: 'yes' }, { id: 'a0', label: 'None', points: 0 }] }] }))).toMatch(/true or false/);
+    const lone = def({ components: [{ id: 'alpha', label: 'Block', options: [{ id: 'p', label: 'ALPHA', points: null, excluded: true }, { id: 'a0', label: 'None', points: 0 }] }], bands: [] });
+    expect(definitionProblems(lone)).toEqual(['"Block" needs at least two answers; only one is left.']);
+    expect(totalRange(lone)).toEqual({ min: 0, max: 0 });
+  });
+  it('changes the identity of the version when it is ticked or unticked', () => {
+    expect(hashOf(prompted(), [])).not.toBe(hashOf(def({ components: prompted().components.map((c) => ({ ...c, options: c.options.map((o) => ({ id: o.id, label: o.label, points: o.excluded ? 0 : o.points })) })), bands: [] }), []));
+  });
 });
 
 describe('working out a score', () => {

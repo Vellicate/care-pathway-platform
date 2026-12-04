@@ -55,6 +55,9 @@ D74 storing imports switched on in the test tier (N1 settled by the owner's acti
 | S15 | **Who may review.** A second reviewer, the independent safety reviewer or a specialty reviewer, never the author of that version and never the owner. Review needs a fresh step-up. Should the independent safety reviewer be required for every rule, or only for doses? | Dr. Suresh, safety officer | The policy follows DP-03 for package approval |
 | S16 | **A rule that is approved stays in use while a newer version waits for review.** Is that the behaviour you want, or should a new draft take a rule out of use until it is approved? | Dr. Suresh | The safer reading of the design is the first |
 
+| S17 | **"Not an answer" and naming the questions.** In the real documents each Glasgow Coma Scale list starts with a prompt ("EYES", "MOTOR", "VERBAL") and all three questions are labelled "GCS:". The owner can mark such an entry "Not an answer" (kept, never counted) and can rename a question; the answers themselves cannot change. Is that the right division? | Dr. Suresh | Found by running the real documents through the screens |
+| S18 | **Each save is a new version**, including adding or removing a golden case. It keeps a complete history but makes many versions (building one score gave six). Is that acceptable, or should the owner save a batch of changes at once? | Dr. Suresh | Easy to change |
+
 ## D. Hosting and sovereignty (ADR-028), all still open except D9
 | # | Decision or input | Owner | Note |
 |---|---|---|---|

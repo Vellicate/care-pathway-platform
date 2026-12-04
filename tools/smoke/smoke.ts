@@ -236,6 +236,32 @@ async function protectedRoutes(appUrl: string): Promise<void> {
     check('rules: the calculator answers from the approved version', calc.status === 200 && calc.body?.['total'] === 4 && calc.body?.['band']?.id === 'mid', `${calc.status} ${JSON.stringify(calc.body)}`);
     check('rules: the calculator refuses an incomplete answer', (await j('POST', `/v0/rules/${ruleId}/evaluate`, bearer(authorTok), { answers: { c1: 'o1' } })).status === 400);
 
+    // The owner's screens for rules on the built service: start from reviewed questions, set points and bands, add golden cases, see it ready.
+    const originH = `http://127.0.0.1:${port}`;
+    const uiGet = (path: string, jar: string) => ui(path, { headers: { cookie: jar } });
+    const tokenOf = (html: string) => /name="_csrf" value="([0-9a-f]+)"/.exec(html)?.[1] ?? '';
+    const uiPost = async (path: string, jar: string, fields: [string, string][]) => ui(path, { method: 'POST', headers: { cookie: jar, origin: originH, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams([['_csrf', tokenOf((await uiGet('/ui/rules', jar)).text)], ...fields]) });
+    const authorLoginUi = await fetch(`${originH}/ui/signin`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: originH }, body: new URLSearchParams({ who: 'author', secret }) });
+    const authorJar = authorLoginUi.headers.getSetCookie().map((c) => c.split(';')[0]!).join('; ');
+    const newPage = await uiGet(`/ui/rules/new?import=${scoreId}`, ownerJar);
+    check('rule screens: the owner sees the reviewed scored questions to start from', newPage.status === 200 && newPage.text.includes('Alpha response') && newPage.text.includes('Beta response'), String(newPage.status));
+    check('rule screens: an author may not start a rule', (await uiGet(`/ui/rules/new?import=${scoreId}`, authorJar)).status === 403);
+    const started = await uiPost('/ui/rules/new', ownerJar, [['import', scoreId], ['name', 'Screen score'], ['population', 'adult'], ...ids.map((id): [string, string] => ['candidate', id])]);
+    const screenRuleUrl = (started.headers.get('location') ?? '').split('?')[0] ?? '';
+    check('rule screens: the owner starts a rule from them', started.status === 303 && /^\/ui\/rules\/[0-9a-f-]{36}$/.test(screenRuleUrl), `${started.status} ${started.headers.get('location')}`);
+    const pointFields: [string, string][] = [['p_0_0', '2'], ['p_0_1', '1'], ['p_0_2', '0'], ['p_1_0', '3'], ['p_1_1', '2'], ['p_1_2', '1'], ['p_1_3', '0'], ['p_2_0', '1'], ['p_2_1', '0'], ['population', 'adult']];
+    const bandFields: [string, string][] = [['b1_label', 'Low'], ['b1_from', '0'], ['b1_to', '2'], ['b2_label', 'Middle'], ['b2_from', '3'], ['b2_to', '4'], ['b3_label', 'High'], ['b3_from', '5'], ['b3_to', '6']];
+    const savedBands = await uiPost(`${screenRuleUrl}/save`, ownerJar, [...pointFields, ...bandFields]);
+    check('rule screens: points and bands are saved as a new version', savedBands.status === 303 && (savedBands.headers.get('location') ?? '').includes('saved=2'), `${savedBands.status}`);
+    for (const [label, a, total, band] of [['Bottom', ['o3', 'o4', 'o2'], '0', 'b1'], ['Middle', ['o2', 'o3', 'o1'], '3', 'b2'], ['Top', ['o1', 'o1', 'o1'], '6', 'b3']] as const) {
+      await uiPost(`${screenRuleUrl}/golden`, ownerJar, [['label', label], ['a_0', a[0]], ['a_1', a[1]], ['a_2', a[2]], ['expectedTotal', total], ['expectedBand', band]]);
+    }
+    const readyPage = await uiGet(screenRuleUrl, ownerJar);
+    check('rule screens: with bands and three passing golden cases the rule shows as ready', readyPage.text.includes('Ready for a second reviewer') && (readyPage.text.match(/Passes/g) ?? []).length === 3, `${readyPage.status}`);
+    const authorPage = await uiGet(screenRuleUrl, authorJar);
+    check('rule screens: an author reads the rule but cannot change it', authorPage.status === 200 && !authorPage.text.includes('action="/ui/rules/') && (await uiPost(`${screenRuleUrl}/save`, authorJar, [...pointFields, ...bandFields])).status === 403);
+    check('rule screens: an unknown rule is not found, and quickly', (await uiGet('/ui/rules/00000000-0000-4000-8000-000000000000', ownerJar)).status === 404);
+
     // A declared meaning of Yes (decision D77), through the real sandbox: "CRT<2 secs" is normal, so a Yes that gives advice is a blocker.
     const polarityZip = makeZip([
       { name: 'Trauma/Primary survey.docx', data: wordDoc(wordP(wordT('CRT<2 secs ') + wordDd(['Select:', 'Yes. Needs IV fluids', 'No']))) },

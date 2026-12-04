@@ -1,6 +1,6 @@
 # Structured rules: score rules (increment 17)
 
-**Status (3 Dec 2026):** the model, storage, permissions and JSON API are built and tested. **The owner's screen for editing a rule is not built yet**; until it is, the routes below are how a rule is made. Everything here runs in the synthetic-data test tier only.
+**Status (3 Dec 2026):** the model, storage, permissions and JSON API are built and tested (increment 17), and **the owner's side of the screen is built** (increment 18a): the list of rules, starting a rule, and editing its points, bands and golden cases. **The second reviewer's screen and the test calculator page are the next increment (18b)**; until then reviewing and calculating use the API routes below. Everything here runs in the synthetic-data test tier only.
 
 ## What it is, and what it deliberately is not
 
@@ -13,6 +13,14 @@ A **rule** is plain data: a score made of components, each with options that car
 3. **Ready means checked.** A version is *ready* only when: every option has points; any bands cover the whole range from the lowest to the highest possible total with no gap and no overlap; there are **at least 3 golden cases** that reach the **lowest** and **highest** possible totals and **every band**; and **every golden case passes**. The owner writes each expected total and band; the machine never fills them in.
 4. **Approval is for one exact version.** A second reviewer approves or asks for changes on the newest ready version (`POST /v0/rules/{id}/review`). The review carries the version's **hash**, so any edit voids it. **The version's author can never review it**, the clinical owner cannot be their own second reviewer, and review is a **privileged** action: it needs strong authentication and a fresh step-up (in the test tier, `POST /v0/test/step-up`; no real passkey is checked). The database enforces the author rule and the hash rule itself, whatever the application does.
 5. **The calculator refuses what is not approved.** `POST /v0/rules/{id}/evaluate` uses the newest **approved** version (a newer draft never replaces it until it is approved), works out the total and band, and **re-runs the approved version's golden cases first**; a rule whose own checks no longer pass is not used. It refuses an incomplete or invalid answer rather than guess. It states that it is a test calculator and not a clinical decision.
+
+## The owner's screens (`/ui/rules`)
+
+- **The list** shows each rule's state in words, its newest version and the version in use.
+- **Start a rule** (`/ui/rules/new`): the owner chooses an import and ticks the scored questions that make up the score, in order, from those the owner reviewed as needing a rule. Only questions reviewed as "needs a rule" are offered.
+- **The rule page** lists what is left before a review is possible, in plain words next to the thing to fix. The owner gives each question a clear name, sets the points, ticks **Not an answer** for an entry that is only a prompt, and sets up to six bands and the population. Golden cases are added one at a time by choosing an answer for each question and writing the total and band the owner expects, and each shows **Passes** or **Fails** with the reason. Everyone else who may read rules sees the same page without the forms.
+- **Each save is a new version.** Adding or removing a golden case is a save too. Versions and reviews are listed at the bottom of the page.
+- **What the real documents showed.** In the Wound and Unconscious ZIP each Glasgow Coma Scale list starts with a prompt entry ("EYES", "MOTOR", "VERBAL") that is not an answer, and all three questions carry the same label. So an entry can be marked **Not an answer** (kept, so the rule stays traceable to the document, but never chosen and never counted) and a question can be **renamed** (the answers still cannot change). With those done, the points read from the document's own numbers gave the range 3 to 15, and golden cases written independently from the labels passed.
 
 ## Who may do what
 

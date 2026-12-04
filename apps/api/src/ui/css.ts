@@ -59,4 +59,10 @@ summary{cursor:pointer;font-weight:600;min-height:3rem;display:flex;align-items:
 @media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
 .kinds{list-style:none;padding:0;margin:.75rem 0;display:flex;flex-wrap:wrap;gap:.5rem 1.5rem}
 .pager{display:flex;gap:1.25rem;align-items:center;margin:1.25rem 0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+a.button{display:inline-block;min-height:3rem;padding:.75rem 1.25rem;border-radius:var(--radius);text-decoration:none;font-weight:600;background:var(--ink);color:var(--paper)}
+input[type=number]{width:7rem}
+select,input[type=text],input[type=number]{max-width:100%}
+fieldset{min-width:0;max-width:100%}
+.tablewrap{position:relative}
 `;
